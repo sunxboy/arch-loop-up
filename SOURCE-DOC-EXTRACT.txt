@@ -1,0 +1,788 @@
+架构评估与重构反馈系统设计
+https://gemini.google.com/app/5985b1c9527293d8
+
+User prompt: 我想知道评估一个软件系统/设计架构好坏有哪些指标/方法？我打算将它用于设计一个反馈系统，以评估现有软件系统好坏程度，然后使用一个工具进行重构迭代，直到它达到某个阈值为止。 因此我拆解了一下这个目标： 1. 现有用来分析软件系统架构的理论有哪些？ 2. 这些理论落地时分别采用什么指标来衡量的？ 3. 如何获取这些指标？ 4. 如何使用这些指标来衡量系统的设计和架构？ 5. 软件系统重构的方法有哪些？ 6. 如何设计反馈系统(衡量/迭代）？ 7. 目前github开源的有这样的系统设计与架构的反馈技能吗？有哪些？若有，它们的主要设计思路是怎样的？若没有，参考一下现有的类似技能(高star），帮我设计这样的技能
+Response: 要将“软件架构评估”落地为一个可自动收敛的重构反馈系统，核心在于把定性的架构原则拆解为确定性硬门禁 + 热点加权量化指标 + 独立视角语义评审，再通过“基线—改造—校验—棘轮提交”的控制闭环驱动迭代。
+以下按你拆解的 7 个维度逐一展开。
+1. 现有用来分析软件系统架构的理论
+业界对软件架构的评估通常分为主观专家评审、场景评估和客观度量三大流派，适合引入反馈系统的核心理论包括：
+ISO/IEC 25010 软件产品质量模型：定义了可维护性（模块化、可复用性、可分析性、可修改性、可测试性）、可靠性、性能效率、安全性等 8 大质量属性，用于确立评估的顶层维度。
+场景驱动评估法（ATAM / SAAM）：由 SEI 提出，围绕业务与变更场景构建质量属性效用树，识别架构中的风险点、敏感点和权衡点（Trade-offs）。它适合在重构前确定“哪些属性优先、哪些可以妥协”。
+演进式架构与适应度函数（Evolutionary Architecture & Fitness Functions）：由 Neal Ford 等提出，核心是将架构约束转化为可自动运行的检查函数（测试、依赖规则、性能基准），在每次代码变更时客观评估系统是否偏离预期架构。
+模块化与设计深度理论：
+Robert C. Martin 包设计原则：通过稳定依赖原则（SDP）与稳定抽象原则（SAP）衡量模块耦合方向与抽象平衡。
+John Ousterhout《软件设计哲学》：以深模块（Deep Modules）vs 浅模块（Shallow Modules）衡量设计好坏——好模块应把大量复杂实现隐藏在简洁、稳定的接口之后，从而降低人类与 AI 的认知负荷。
+模块化成熟度指数（MMI）：通过模块化、层级清晰度与模式一致性综合计算技术债与架构成熟度。
+行为代码分析与社会技术理论（Behavioral Code Analysis）：由 Adam Tornhill 提出，结合版本控制历史识别变更热点（Hotspots）与逻辑/时间耦合（Change Coupling），避免把精力浪费在多年不变的“冷代码”上。
+领域驱动设计（DDD）与边界架构：以限界上下文（Bounded Context）、聚合根、垂直切片和依赖倒置（清洁架构 / 六边形架构）约束业务边界与依赖流向。
+2. 理论落地时的核心衡量指标
+不同理论需转化为可观测的代理指标，才能被反馈系统消费：
+
+评估维度
+对应理论
+关键量化指标
+健康方向 / 参考基线
+暴露的架构问题
+复杂度与规模
+ISO 25010 可分析性
+圈复杂度（CCN）、认知复杂度（Cognitive）、重复代码率、超大文件/函数比例
+CCN ≤ 10~15；认知复杂度 ≤ 15；重复率 < 3%~5%
+逻辑分支过深、上帝类、难以理解与修改
+耦合与依赖结构
+包设计原则 / 适应度函数
+传入耦合 Ca​、传出耦合 Ce​、不稳定性 I=Ca​+Ce​Ce​​、主序列距离 D=∥A+I−1∥、循环依赖数、跨层违规数
+循环依赖 = 0；分层违规 = 0；D 趋近 0
+依赖倒置失效、牵一发而动全身、大泥球结构
+内聚与模块深度
+Ousterhout 深模块 / MMI
+缺乏内聚度（LCOM）、模块深度（实现体量 / 公开接口复杂度）、散弹式修改次数
+LCOM 越低越好；减少纯透传浅模块
+抽象过碎、接口泄漏内部实现、改一个需求动多个模块
+演进与热点
+行为代码分析
+热点分（修改频次 × 复杂度）、跨模块同步变更率（Temporal Coupling）、代码返工率（Churn）
+高频修改区复杂度低；跨模块隐式共变率 < 30%
+表面解耦实则隐式强耦合、架构债集中在核心业务路径
+安全网与可测试性
+演进式架构 / TDD
+分支覆盖率、变异测试得分（Mutation Score）、单测执行耗时
+核心域覆盖率 ≥ 80%；变异得分 ≥ 70%
+假测试（只执行不校验行为）、测试慢导致不敢重构
+API 与数据边界
+DDD / C4 架构治理
+过度泛化/冗余元素、跨服务数据库共享数、API 破坏性变更数、SQL/API 异味数
+跨边界直连 DB = 0；契约破坏 = 0
+服务边界腐化、分布式单体
+3. 如何自动化获取这些指标
+要支撑自动迭代，所有指标采集都必须能通过 CLI 输出结构化数据（JSON / SARIF）：
+静态分析与复杂度采集：
+通用平台：SonarQube / SonarScanner、Semgrep、lizard（多语言圈复杂度）、scc / tokei（代码行与结构统计）。
+语言原生工具链：Rust（clippy, cargo-modules, cargo-geiger）、Java/Kotlin（PMD, SpotBugs, Checkstyle）、TS/JS（ESLint, Biome, knip 检测死代码）、Python（ruff, radon）、Go（golangci-lint）。
+依赖图与架构规则校验（Fitness Functions）：
+跨语言架构工作台：ArchGuard（支持基于 C4 模型的容器/组件/代码/数据库依赖扫描与不稳定性、耦合、内聚、冗余多维度量）。
+语言级架构单测：ArchUnit（Java/Kotlin 字节码级分层与无环测试）、dependency-cruiser（JS/TS）、import-linter（Python）、Deptrac（PHP）、自定义 tree-sitter 脚本生成依赖图并运行 Tarjan 算法检测强连通分量（循环依赖）。
+Git 演化与热点挖掘：
+使用 code-maat、CodeScene，或编写轻量脚本解析 git log --numstat --since="6 months ago"，统计每个文件的提交频次、代码抖动以及同一次 Commit 中共同修改的文件矩阵。
+测试防护网与变异测试：
+覆盖率：JaCoCo（Java）、llvm-cov / tarpaulin（Rust）、c8 / v8（JS/TS）、coverage.py（Python）。
+变异测试：PITest（Java）、Stryker（JS/TS/C#）、cargo-mutants（Rust），或在审查阶段通过“主动反转单个条件分支跑测试”做轻量级变异探针。
+语义级评估（LLM-as-a-Judge）：
+静态工具无法判断“领域命名是否失真”“模块是不是为测而拆的浅抽象”。需要让独立上下文的 LLM 结合项目的 GLOSSARY.md（领域词汇表）和 docs/adr/（架构决策记录），按固定 Rubric 对边界清晰度与模块深度打分。
+4. 如何使用这些指标衡量系统设计与架构
+直接把一堆数字加权求和极易陷入古德哈特定律（例如 AI 为了压低圈复杂度，把一个 80 行函数拆成 15 个毫无抽象价值的 5 行透传函数，表面得分暴涨、真实可读性暴跌）。科学的评估模型应分四层使用指标：
+第一层：一票否决的硬门禁（Hard Gates）
+任何重构迭代必须满足：编译通过、全量测试通过、循环依赖 = 0（或严格不增）、分层/边界规则违规 = 0、高危安全问题 = 0。硬门禁不过，其余分数归零。
+第二层：热点加权的真实债务分（Hotspot-Weighted Health Score）
+将系统拆分为模块/文件，计算单个模块的债务权重：RefactorPriority(m)=Norm(CommitFreq(m))×(w1​⋅Complexity(m)+w2​⋅Coupling(m)+w3​⋅ChangeCoupling(m))
+这样评估重点自然落在“经常改、且改起来很痛”的核心模块，而不是稳定运行的边缘模块。
+第三层：棘轮机制（Ratchet）对抗历史包袱
+对遗留系统不要一上来强求全仓达到理想绝对值，而是建立 baseline.json：允许存量债分批偿还，但强制增量指标只许持平或变好，严禁退化。
+第四层：引入“删除测试”防过度抽象
+评估模块深度时，对每个新增或保留的中间层执行删除测试（Deletion Test）：假设删掉这个模块/包装函数，复杂度是真正消失了，还是会散落到多个调用方？如果删掉它不会让调用方变复杂，它就是应被合并的浅模块。
+5. 软件系统重构的方法
+重构必须坚持不改变外部可观测行为的前提，按粒度从小到大分为四层：
+前置护栏：构建行为防护网
+针对缺乏测试的遗留模块，先补表征测试（Characterization Tests）或 Golden Master 快照测试，锁定当前输入输出；涉及前端/UI 时需锁定 DOM/无障碍属性或渲染快照，避免出现“类型与单测全绿、但静默丢掉条件渲染分支”的隐蔽回归。
+微观重构（代码级）
+提取方法/类、以多态取代条件表达式、卫语句拍平嵌套、引入参数对象、消除死代码与重复代码。优先采用确定性工具（OpenRewrite、ast-grep、jscodeshift、LSP/IDE 重构命令），减少手工或 LLM 改错语法的概率。
+中观重构（模块与设计级）
+模块深化（Module Deepening）：合并边界泄露的碎小模块，收窄对外接口、封装内部状态与协作细节。
+依赖解环与防腐层（ACL）：提取公共抽象/事件机制打破循环依赖；为第三方 SDK 或腐化子系统加装适配器隔离变化。
+垂直切片重组：将按技术层横向割裂、每次改需求都跨 6 个目录的代码，按业务能力聚拢为高内聚切片。
+宏观演进（架构级）
+抽象分支（Branch by Abstraction）：在旧实现上抽象出稳定接口，在接口背后逐步切换新实现，保持主干随时可发布。
+绞杀者模式（Strangler Fig）：新需求走新架构，老路由逐步迁移并下线旧模块。
+并行校验（Parallel Run / Shadowing）：核心链路重构时双跑新旧逻辑并比对输出差异，确认零偏差后再切流。
+6. 如何设计反馈系统（衡量 / 迭代闭环）
+把评估与重构串成自动迭代工具时，最容易失控的是上下文污染、指标作弊和无限震荡。建议按控制系统的“隔离—诊断—保护—执行—校验—熔断”六阶段设计：
+沙箱隔离与基线冻结：每次迭代在独立的 git worktree 或临时分支中运行。首次运行时执行确定性采集器，固化 baseline.json（含全仓与模块级指标、测试与覆盖率状态）。
+单目标诊断与计划锁定：基于热点加权公式，每轮只锁定 1 个最高杠杆的重构目标，生成小粒度任务计划（明确涉及文件、目标指标变化预期、禁止触碰的外部契约），严禁一轮大包大揽。
+测试前置补齐（Guard First）：若目标区域的分支覆盖率或变异探针未达标，先补行为测试并验证通过；若无法写出测试，则本轮唯一目标降级为“提取可测试接缝（Seam）”。
+受控重构执行：优先调用确定性 Codemod/Linter 自动修复，再由执行 Agent 实施结构调整。
+三级反馈门禁校验：
+Level 1 确定性门禁：编译 + 自动化测试 + 架构规则检查（分层/循环依赖）+ 可观测行为/契约校验。任一失败直接触发定向修复（最多重试 K 次，超时回滚）。
+Level 2 量化棘轮比对：重新采集指标，与本轮前状态对比。要求目标指标显著改善且非目标指标无明显退化（如圈复杂度下降但模块数或跨文件跳转暴增则判不通过）。
+Level 3 独立上下文评审（Fresh-Context Judge）：拉起一个不带修改过程记忆的独立 Subagent 审查 git diff，核查是否存在过度抽象、浅模块、破坏领域语义或偷改测试断言来过门禁的行为。
+提交、记忆沉淀与熔断退出：
+通过全部门禁后自动创建原子 Commit 并更新基线；将确认保留的设计权衡或拒绝的重构建议写入 docs/adr/，防止下一轮反复提出相同建议。
+终止条件（满足任一即停）：综合健康分达到预设阈值且硬门禁全绿；连续 2~3 轮净收益提升小于最小步长 Δ（收益递减熔断）；达到最大迭代轮数/Token 预算；或连续回滚 N 次转人工 Checkpoint 接管。
+7. GitHub 现有开源架构/重构反馈技能调研与自研设计方案
+7.1 现有开源项目与高 Star Agent Skills 现状
+目前 GitHub 上已有多个现象级高 Star 的工程类 Agent Skills 框架和面向 AI Agent 的架构门禁工具，但它们大多聚焦于闭环中的某一段（“只诊断不出手”“只做单次编辑门禁”或“通用 TDD 研发流”），将“量化架构度量 + 热点加权 + 自动重构循环 + 棘轮阈值收敛”打通的端到端开源 Skill 仍属稀缺。
+以下是 5 个最值得借鉴的高价值开源项目及其核心设计思路：
+
+开源项目
+定位与热度
+核心设计思路（可直接复用）
+与你目标的差距
+mattpocock/skills
+
+(improve-codebase-architecture)
+高 Star 工程技能集（约 340k Stars）
+1. 基于“深模块”理论扫描架构摩擦；
+
+2. 先读 git log 锁定高频变更热点，再读 GLOSSARY.md 和 ADR；
+
+3. 派发全新上下文 Subagent 探索并用删除测试过滤伪优化；
+
+4. 输出带前后对比图的可视化 HTML 报告，并将被拒方案写入 ADR 避免重复推荐。
+刻意只做诊断报告不改代码，无自动迭代重构闭环。
+obra/superpowers
+Agentic 工程方法论技能框架（约 332k Stars）
+1. 强约束工作流：using-git-worktrees 隔离、writing-plans 拆解 2–5 分钟原子任务；
+
+2. 严格 TDD（未先写失败测试就删除实现代码）；
+
+3. subagent-driven-development 实现“一任务一独立评审”；
+
+4. verification-before-completion 强制提供验证证据才算完成。
+面向通用功能开发而非架构量化治理，缺少架构指标采集与阈值收敛器。
+addyosmani/agent-skills
+
+(code-review-and-quality)
+生产级工程 Skills（约 123k Stars）
+1. 五维评估（正确性、可读性、架构、安全、性能）；
+
+2. 引入实验式变异探针（主动反转条件分支跑测试验证测试有效性）；
+
+3. 内置反合理化规则表（Anti-rationalization）防止 Agent 给低质量代码找借口。
+偏重单次 PR/Diff 审查，缺乏全局架构度量与自动重构循环。
+RicardoRB/ward-ai
+专为 AI Coding Agent 打造的自动质量与架构门禁
+提供 ward-init / ward-tune / ward-fix 技能；将单测、Linter、分层依赖、无环检查统一为原生门禁，每次 AI 编辑后自动校验并驱动 Agent 修复失败项。
+擅长守住“合规底线”（修报错），不主动规划高层模块化深化与债务排序。
+archguard/archguard & mickeyyaya/refactoring-skills
+确定性架构治理平台 & 专项重构 Skill 集
+ArchGuard 提供多语言 C4 依赖、耦合/内聚/冗余度量及轻量 MCP 接入方案；refactoring-skills 将 23 种代码异味映射到 66 种重构手法及风险/难度决策矩阵。
+分别偏向度量引擎与重构知识库，需要编排层串成自动闭环。
+7.2 参考高 Star 思路设计你的架构反馈迭代 Skill（arch-feedback-loop）
+建议采用“确定性脚本做尺子 + 领域文档做记忆 + 独立子代理做裁判 + Worktree 棘轮做迭代”的混合架构，目录结构如下：
+arch-feedback-loop/├── SKILL.md                      # 编排协议、状态机、铁律与熔断规则├── scripts/│   ├── collect_metrics.sh        # 确定性采集器（复杂度/依赖图/Git热点/覆盖率）-> JSON│   ├── check_gates.sh            # 硬门禁执行器（编译/测试/循环依赖/分层规则）│   └── score_delta.py            # 计算热点加权健康分、对比基线、判定是否收敛├── references/│   ├── arch-rubric.md            # 深模块、删除测试、反过度抽象评审细则│   ├── refactor-matrix.md        # 异味 -> 对应重构手法与风险分级│   └── anti-rationalization.md   # 禁止 Agent 刷指标、删断言、拆碎函数的红线表└── templates/    └── arch-config.example.yaml  # 阈值、权重、最大轮数、忽略路径配置
+核心 SKILL.md 编排骨架示例：
+---name: arch-feedback-loopdescription: Measure software architecture health with deterministic metrics and git hotspots, iteratively refactor in an isolated worktree, and stop upon hitting target thresholds or diminishing returns.---# Architecture Feedback & Iterative Refactoring Loop## Iron Laws (Anti-Gaming & Safety)1. **No Metric Gaming**: Never split coherent logic into trivial pass-through wrappers just to lower cyclomatic complexity. Every new abstraction must pass the Deletion Test.2. **Behavior First**: Never weaken, skip, or delete existing assertions to pass gates. For UI/API code, preserve observable outputs, DOM structure, and public contracts.3. **Evidence Over Claims**: Every score improvement and gate pass must come from stdout/JSON of `scripts/collect_metrics.sh` and `scripts/check_gates.sh`.4. **One Leverage Target Per Cycle**: Refactor exactly one hotspot module or boundary defect per iteration.## Configuration (Read `.arch-loop.yaml` or use defaults)- `target_health_score`: 85 (0-100 scale)- `max_iterations`: 5- `min_delta_per_cycle`: 1.5 (stop if 2 consecutive cycles improve less than this)- `max_retries_per_cycle`: 2- `hard_gates`: [build, unit_tests, no_new_cycles, layer_rules]## Execution Loop### Phase 0: Isolate & Baseline1. Create an isolated git worktree (`git worktree add ../wt-arch-loop -b refactor/arch-loop`).2. Read `GLOSSARY.md` and `docs/adr/` if present so refactoring respects domain vocabulary and rejected decisions.3. Run `scripts/collect_metrics.sh > .arch-state/baseline.json` and `scripts/check_gates.sh`. Abort if baseline tests fail.### Phase 1: Triage (Hotspot x Debt)1. Rank modules by `HotspotFreq * (Complexity + Coupling + ChangeCoupling)`.2. Exclude modules recently marked "Won't Refactor" in `docs/adr/`.3. Select the #1 candidate and formulate a scoped plan (files touched, target metric, expected behavioral invariants).### Phase 2: Guard & Refactor1. If target module coverage is below threshold, add characterization tests first and verify GREEN.2. Run a quick mutation probe (invert one key branch locally, confirm tests fail, then restore) to verify test strength.3. Execute minimal, cohesive refactoring (prefer deterministic codemods/AST edits before freeform edits).### Phase 3: Multi-Level Verification Gate1. Run `scripts/check_gates.sh` (Hard Gate). On failure, attempt targeted fix (max `max_retries_per_cycle`), otherwise `git reset --hard` and log failure.2. Run `scripts/collect_metrics.sh > .arch-state/current.json` and `scripts/score_delta.py` (Ratchet Gate): confirm target metric improved and no secondary metric regressed.3. Spawn a **fresh-context subagent** with `references/arch-rubric.md` and `references/anti-rationalization.md` to review `git diff`. Reject if it flags shallow-module sprawl or hidden behavior loss.### Phase 4: Ratchet Commit & Termination Check1. Commit the verified atomic change with metrics delta in the commit message.2. Update `baseline.json` to `current.json`.3. Stop and generate an HTML/Markdown summary report if:   - `health_score >= target_health_score` AND all hard gates pass; OR   - `iteration >= max_iterations`; OR   - 2 consecutive cycles yield `score_delta < min_delta_per_cycle`.4. Otherwise, return to Phase 1.
+在实际落地这套 Skill 时，最关键的工程权衡是把“计算”留在确定性脚本里，把“判断与重构”留在 Agent 里：不要让大模型自己估算复杂度或人肉数依赖，而是由 scripts/collect_metrics.sh 输出精确 JSON，再由独立的 Fresh-Context Subagent 专门扮演“挑刺的架构审稿人”去盯住那些脚本测不出的浅抽象和契约泄漏。
+如果你对高 Star 技能框架如何在自动化循环中强制执行“测试优先与门禁把关”感兴趣，可以听一下关于 Superpowers 框架强制测试与代码审查机制解析 的讨论，其中剖析了如何通过硬性测试护栏防止 AI 在迭代中制造失控代码。
+
+User prompt: 分析一下生成的这个技能是如何设计的，评估指标分别是什么？迭代的方法是什么？分别参考了哪些开源的设计
+Response: arch-feedback-loop 本质上是一个神经-符号混合的反馈控制系统：把“算分和守底线”完全交给确定性脚本，把“理解语义和重构代码”交给执行 Agent，再把“防刷分和验收”交给无历史包袱的独立评审 Subagent，从而将容易发散的 AI 重构约束为一个可收敛的有限状态机。
+1. 技能的整体架构设计
+该技能没有把所有规则塞进一段长 Prompt，而是按职责拆分为四个正交层级，分别解决 AI 自动重构中最常见的幻觉估算、上下文污染、跨轮失忆和指标作弊问题：
+编排与契约层（SKILL.md）：定义五阶段状态机（Phase 0 至 Phase 4）、四条不可违背的铁律（Iron Laws）以及熔断退出规则，控制整个循环何时推进、何时重试、何时回滚。
+确定性度量层（scripts/）：由 collect_metrics.sh、check_gates.sh、score_delta.py 组成。强制所有“好转”和“通过”必须以脚本输出的 JSON 和退出码为唯一证据，彻底剥夺 Agent 口头自称“架构更清晰了”的权力。
+外挂知识与红线层（references/）：将架构评审标准（arch-rubric.md）、异味到重构手法的映射表（refactor-matrix.md）以及反借口红线表（anti-rationalization.md）外置为按需读取的参考文件，既保持主 Prompt 精简，又确保评审与修改有明确依据。
+配置与记忆层（.arch-loop.yaml、.arch-state/、GLOSSARY.md、docs/adr/）：
+阈值和轮数参数外置，便于不同成熟度的项目定制。
+通过 baseline.json 和 current.json 持久化状态，驱动增量对比。
+读取项目的领域词汇表与架构决策记录（ADR），确保重构不会破坏业务语义，也不会反复推翻团队已确认保留的权衡设计。
+2. 评估指标体系
+为了防止单一总分诱发古德哈特定律（例如 AI 把一个正常函数拆成十几个毫无意义的透传包装函数，把圈复杂度刷低却把代码改烂），该技能采用三层漏斗式评估模型，只有前一层全部过关，后一层指标才有效：
+
+评估层级
+对应组件
+具体指标与检查项
+在决策中的作用
+Level 1：硬门禁（一票否决）
+check_gates.sh
+编译构建（build）、全量单测（unit_tests）、循环依赖数（no_new_cycles）、架构分层/边界规则（layer_rules）
+守住系统正确性与架构底线；任何一项失败直接打回或回滚，不进入打分环节
+Level 2：热点加权与棘轮量化指标
+collect_metrics.sh + score_delta.py
+排序指标：HotspotFreq（Git 变更频次）×（Complexity 复杂度 + Coupling 结构耦合 + ChangeCoupling 跨模块同步变更率）
+
+安全网指标：目标模块测试覆盖率 + 轻量变异探针（反转单个条件分支验测试是否报错）
+
+收敛指标：综合健康分 health_score（0–100）与单轮净增量 score_delta
+1. 用 Git 热点做乘数，把重构火力精准集中在“改得勤且痛”的模块，避开冷代码；
+
+2. 强制棘轮约束：目标指标必须改善，且次要指标不得退化
+Level 3：语义与深度审查指标
+Fresh-Context Subagent + arch-rubric.md
+模块深度（深模块 vs 浅模块）、删除测试（Deletion Test）、外部契约/DOM 行为守恒、断言完整性（禁止删改断言过测试）
+拦截脚本测不出的“伪重构”——如过度抽象、碎模块泛滥、静默丢弃边界分支等
+3. 迭代与控制方法
+该技能将重构建模为“单点突破 + 棘轮锁死 + 收益递减熔断”的闭环迭代，而不是一次性全仓大改：
+隔离与基线冻结（Phase 0）：通过 git worktree 创建物理隔离的工作区，保护主分支不受污染；读取领域文档后跑通基线快照 baseline.json。若初始测试本身就是红的，直接中止，避免在坏地基上叠加改动。
+单目标聚焦（Phase 1）：按热点债务公式排序并排除 ADR 中标记“不重构”的区域，每轮强制只选 Top 1 最高杠杆目标，限定改动文件边界与行为不变量，避免多点开花导致回归无法定位。
+护栏前置与最小改动（Phase 2）：若目标模块覆盖率不足，先补表征测试并跑绿；随后执行一次局部变异探针验证测试不是“假绿”；最后才实施重构，且优先调用确定性 Codemod/AST 工具，再由 Agent 处理语义结构调整。
+三级串联校验与硬回滚（Phase 3）：
+硬门禁重试限流：check_gates.sh 失败后允许定向修复，但严格限制最多 max_retries_per_cycle（默认 2 次）；超限立即执行 git reset --hard 回滚并记录失败原因，防止死循环烧干 Token。
+棘轮差值校验：score_delta.py 比对前后 JSON，要求目标维度显著改善且无副作用退化。
+无记忆盲审：拉起全新上下文的子代理审查 git diff，消除执行 Agent 在改代码过程中产生的“沉没成本偏见”。
+棘轮提交与三重熔断（Phase 4）：通过全部门禁后做一次原子 Commit（把指标变化写入 Commit Message），并用 current.json 覆盖 baseline.json，实现“只许前进、不许倒退”的棘轮效应。循环在满足以下任一条件时自动停止并输出报告：
+达标收敛：health_score 达到预设阈值（默认 85）且所有硬门禁全绿；
+收益递减熔断：连续 2 轮 score_delta 小于最小有效步长（默认 1.5），防止进入低价值微调震荡；
+预算兜底：达到最大迭代轮数上限（默认 5 轮）。
+4. 参考的开源项目与具体借鉴点
+这套设计没有从零造轮子，而是将 6 个现有高 Star 开源项目/工具中经过验证的最佳实践拼接到了闭环的不同环节：
+
+参考的开源项目
+原项目的核心长板
+在 arch-feedback-loop 中的具体落地点
+mattpocock/skills
+
+（improve-codebase-architecture）
+深模块架构诊断与高信噪比审查
+借鉴了用 git log 识别热点、引入 删除测试（Deletion Test） 过滤浅抽象、拉起 全新上下文 Subagent 盲审，以及读写 GLOSSARY.md 和 docs/adr/ 防止重复提出被拒建议
+obra/superpowers
+强纪律的 Agentic 研发工作流
+借鉴了整个执行框架：git worktree 沙箱隔离、小粒度单目标任务拆分、测试前置护栏（Guard First）、子代理独立评审，以及“以工具输出为唯一证据（Evidence Over Claims）”的铁律
+addyosmani/agent-skills
+
+（code-review-and-quality）
+生产级代码审查与防偷懒机制
+借鉴了 Phase 2 的 轻量级实验式变异探针（反转单个分支检验测试有效性）以及 references/anti-rationalization.md 反合理化红线表（堵死 Agent 刷指标、删断言的借口）
+RicardoRB/ward-ai
+面向 AI Agent 的自动化质量门禁
+借鉴了将单测、编译、循环依赖、分层规则收口到统一门禁脚本（check_gates.sh），并在编辑后自动校验、失败即触发限次定向修复的机制
+archguard/archguard
+多语言确定性架构治理与度量引擎
+借鉴了“指标采集彻底确定性化”的思路——由 scripts/collect_metrics.sh 调用静态扫描与依赖图分析输出结构化 JSON，不依赖大模型估算复杂度和耦合度
+mickeyyaya/refactoring-skills
+代码异味到重构手法的决策知识库
+借鉴了 references/refactor-matrix.md 的组织方式，把识别出的架构/代码异味映射到具体的低风险重构手法，指导 Phase 2 选型
+这 6 个开源项目原本各自停留在“只诊断不动手”“只守门禁不规划”或“通用开发流缺少架构量化标尺”的局部环节；arch-feedback-loop 新增的核心粘合层，正是用 score_delta.py 的热点加权评分、棘轮基线推进与收益递减熔断器，把它们串成了一个能够自我验证并稳定停机的重构闭环。
+
+User prompt: 请帮我生成这个技能,并使用项目(https://github.com/ishenyc/iCloudSpace)进行本地测试, 迭代打磨下这个技能
+Response:
+Read GLOSSARY.md, README.md, and docs/adr/ if present so refactoring respects domain vocabulary and previously recorded trade-offs.
+Collect the deterministic baseline and verify initial gates:
+python3 <skill_dir>/scripts/collect_metrics.py --repo . --config .arch-loop.yaml --out .arch-state/baseline.jsonpython3 <skill_dir>/scripts/check_gates.py --repo . --config .arch-loop.yaml --current .arch-state/baseline.json
+If initial build or tests fail, stop and report the broken baseline instead of refactoring on an unstable foundation.
+Phase 1: Triage (Hotspot x Debt)
+Inspect hotspot_top10, circular_dependencies, and layer_violations in .arch-state/baseline.json.
+Exclude files or modules explicitly marked as accepted trade-offs in docs/adr/.
+Select the single highest-leverage target and write a concise cycle plan in .arch-state/plan-cycle-N.md:
+Target module or dependency defect
+Exact files expected to change
+Target metric expected to improve
+External behaviors and contracts that must remain invariant
+Phase 2: Guard and Refactor
+Check test protection around the target module. If coverage is missing or weak, write characterization tests first and confirm they pass before altering production code.
+Run a lightweight mutation probe: temporarily invert one key conditional branch in the target module, verify tests fail, then immediately revert the probe. If tests still pass, strengthen the test assertions first.
+Consult references/refactor-matrix.md to choose the lowest-risk structural refactoring for the identified smell.
+Prefer deterministic mechanical edits (formatter, linter autofix, AST or LSP refactor) before freeform edits. Keep changes tightly scoped to the Phase 1 plan.
+Phase 3: Multi-Level Verification Gate
+Level 1 - Hard Gate: Run scripts/check_gates.py:
+python3 <skill_dir>/scripts/collect_metrics.py --repo . --config .arch-loop.yaml --out .arch-state/current.jsonpython3 <skill_dir>/scripts/check_gates.py --repo . --config .arch-loop.yaml --baseline .arch-state/baseline.json --current .arch-state/current.json
+If Level 1 fails, perform targeted fixes up to max_retries_per_cycle. If still failing, execute git reset --hard HEAD and log the blocked target.
+Level 2 - Ratchet and Anti-Gaming Gate: Run scripts/score_delta.py:
+python3 <skill_dir>/scripts/score_delta.py --baseline .arch-state/baseline.json --current .arch-state/current.json --history .arch-state/history.json --config .arch-loop.yaml --iteration N
+If exit code is 2 (RATCHET_REJECTED), fix the regression or shallow-module sprawl, or roll back with git reset --hard HEAD.
+Level 3 - Fresh-Context Review: Spawn an independent subagent (or start a fresh review pass with no implementation scratchpad) given only git diff, references/arch-rubric.md, and references/anti-rationalization.md. Reject and revise if it flags shallow-module sprawl, contract drift, or weakened assertions.
+Phase 4: Ratchet Commit and Termination Check
+Append the accepted cycle metrics to .arch-state/history.json and commit atomically with the score delta in the commit message (e.g., refactor(core): decouple sync scheduler (health 68.4 -> 73.1)).
+Promote .arch-state/current.json to .arch-state/baseline.json.
+Evaluate should_stop from score_delta.py and halt if any condition holds:
+TARGET_REACHED: health_score >= target_health_score and all hard gates pass.
+DIMINISHING_RETURNS: Last stagnation_window consecutive accepted cycles each gained less than min_delta_per_cycle.
+MAX_ITERATIONS: Iteration counter reached max_iterations.
+BLOCKED: Two consecutive cycles rolled back without a valid improvement.
+Write a concise summary report in .arch-state/report.md comparing initial baseline vs final state, listing commits made, rejected ideas for docs/adr/, and remaining hotspots. Otherwise loop back to Phase 1.
+Gotchas
+Shallow clones or brand-new repos: When git history has fewer than 3 commits, hotspot frequency is flat; collect_metrics.py automatically falls back to pure structural debt weighting so triage still works.
+Monorepos with multiple stacks: Specify explicit build_commands and test_commands in .arch-loop.yaml so check_gates.py validates both backend and frontend layers.
+Repos without automated tests yet: check_gates.py flags detected_no_tests_warning: true. Do not skip Phase 2; make Cycle 1 add characterization tests around the top hotspot first. '''
+COLLECT_PY = r'''#!/usr/bin/env python3 """Deterministic multi-language architecture metrics collector.
+Zero external dependencies (Python 3.9+ stdlib only). Collects:
+File/function LOC, cyclomatic complexity, nesting depth, public exports
+Test file detection and assertion counts (anti-gaming guard)
+Local import dependency graph, fan-in/fan-out, instability, Tarjan cycles
+Configurable layer violation checks (handles top-level and nested paths)
+Git commit frequency and cross-module temporal change coupling
+Hotspot-weighted refactoring priority ranking """
+from future import annotations
+import argparse import ast import fnmatch import json import math import os import re import subprocess import sys from collections import defaultdict from datetime import datetime, timezone from pathlib import Path from typing import Any
+SOURCE_EXTS = { ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".kt", ".swift", ".zig", ".c", ".cpp", ".h", ".hpp", }
+DEFAULT_IGNORE_DIRS = { ".git", ".hg", ".svn", "node_modules", "dist", "build", "out", "target", ".venv", "venv", "env", "pycache", ".mypy_cache", ".pytest_cache", ".next", ".nuxt", ".arch-state", "vendor", "Pods", ".build", "coverage", ".turbo", ".cache", ".idea", ".vscode", }
+TEST_PATH_RE = re.compile( r"(^|/)(tests?|tests|spec|specs)/|(.|_)(test|spec).[^.]+∣test[/​]+p˙​y", re.IGNORECASE, )
+ASSERTION_RE = re.compile( r"\b(assert\w*|expect|XCTAssert\w*|assert_eq!|assert_ne!|assert!|require.\w+|should.\w+)\b" )
+BRANCH_TOKEN_RE = re.compile( r"\b(if|else\s+if|elif|for|while|case|catch|except|when|guard)\b|&&||||?(?!=)|\bmatch\b" )
+JS_IMPORT_RE = re.compile( r"""(?:import\s+(?:[^'"]+?\s+from\s+)?|export\s+[^'"]+?\s+from\s+|require\s*(\s*)'"['"]""" ) GO_IMPORT_RE = re.compile(r'^\s*(?:[a-zA-Z0-9_.]+\s+)?"([^"]+)"', re.MULTILINE) RUST_USE_RE = re.compile(r"^\s*(?:pub\s+)?use\s+(crate|super|self)::([a-zA-Z0-9_]+)", re.MULTILINE) SWIFT_IMPORT_RE = re.compile(r"^\simport\s+([A-Za-z0-9_]+)", re.MULTILINE) JAVA_IMPORT_RE = re.compile(r"^\simport\s+(?:static\s+)?([a-zA-Z0-9_.]+);", re.MULTILINE)
+FUNC_DEF_PATTERNS = { "js": re.compile( r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+\w+|^\s*(?:export\s+)?(?:const|let|var)\s+\w+\s*=\s*(?:async\s*)?[)]∗\s*=>", re.MULTILINE, ), "go": re.compile(r"^\sfunc\s+(?:[)]+\s+)?\w+", re.MULTILINE), "rs": re.compile(r"^\s(?:pub(?:[)]+)?\s+)?(?:async\s+)?fn\s+\w+", re.MULTILINE), "swift": re.compile(r"^\s*(?:public|private|internal|fileprivate|open)?\s*(?:static\s+|class\s+)?func\s+\w+", re.MULTILINE), "java": re.compile(r"^\s*(?:public|protected|private)\s+(?:static\s+)?[\w<>
+]+\s+\w+\s*(", re.MULTILINE), "zig": re.compile(r"^\s*(?:pub\s+)?fn\s+\w+", re.MULTILINE), }
+EXPORT_PATTERNS = { "js": re.compile(r"^\sexport\s+(?:default\s+)?(?:async\s+)?(?:function|class|const|let|var|type|interface|enum)\b", re.MULTILINE), "rs": re.compile(r"^\spub\s+(?:async\s+)?(?:fn|struct|enum|trait|type|const)\b", re.MULTILINE), "go": re.compile(r"^\s*(?:func|type|var|const)\s+[A-Z]\w*", re.MULTILINE), "swift": re.compile(r"^\s*(?:public|open)\s+(?:final\s+)?(?:class|struct|enum|protocol|func|var|let)\b", re.MULTILINE), "java": re.compile(r"^\spublic\s+(?:class|interface|enum|record)\b", re.MULTILINE), "zig": re.compile(r"^\spub\s+(?:fn|const|var)\b", re.MULTILINE), }
+def glob_match(rel_path: str, pattern: str) -> bool: """Match relative paths cleanly against patterns like /domain/ even at repo root.""" rel = rel_path.replace("\", "/") pat = pattern.replace("\", "/") if fnmatch.fnmatch(rel, pat) or fnmatch.fnmatch("/" + rel, pat): return True if pat.startswith("/") and fnmatch.fnmatch(rel, pat[3:]): return True return False
+def load_simple_config(config_path: Path | None) -> dict[str, Any]: """Load JSON or a clean YAML subset without external dependencies.""" if not config_path or not config_path.exists(): return {} raw = config_path.read_text(encoding="utf-8", errors="ignore") if config_path.suffix.lower() == ".json": try: return json.loads(raw) except json.JSONDecodeError: return {}
+cfg: dict[str, Any] = {}current_key: str | None = Nonecurrent_list_item: dict[str, Any] | None = Nonefor line in raw.splitlines():    stripped = line.split("#", 1)[0].rstrip()    if not stripped.strip():        continue    indent = len(line) - len(line.lstrip(" "))    text = stripped.strip()    if indent == 0 and ":" in text:        key, val = text.split(":", 1)        key = key.strip()        val = val.strip()        current_list_item = None        if not val:            cfg[key] = []            current_key = key        else:            cfg[key] = _parse_scalar(val)            current_key = None    elif current_key is not None and text.startswith("- "):        item_text = text[2:].strip()        if ":" in item_text and not (item_text.startswith('"') or item_text.startswith("'")):            k, v = item_text.split(":", 1)            current_list_item = {k.strip(): _parse_scalar(v.strip())}            cfg[current_key].append(current_list_item)        else:            current_list_item = None            cfg[current_key].append(_parse_scalar(item_text))    elif current_list_item is not None and ":" in text:        k, v = text.split(":", 1)        current_list_item[k.strip()] = _parse_scalar(v.strip())return cfg
+def _parse_scalar(val: str) -> Any: if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")): return val[1:-1] if val.startswith("[") and val.endswith("]"): inner = val[1:-1].strip() if not inner: return [] return [_parse_scalar(x.strip()) for x in inner.split(",")] low = val.lower() if low == "true": return True if low == "false": return False try: return int(val) except ValueError: pass try: return float(val) except ValueError: return val
+def lang_family(ext: str) -> str: if ext == ".py": return "py" if ext in {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}: return "js" if ext == ".go": return "go" if ext == ".rs": return "rs" if ext == ".swift": return "swift" if ext in {".java", ".kt"}: return "java" if ext == ".zig": return "zig" return "other"
+def strip_comments_and_count_loc(text: str, family: str) -> tuple[int, str]: lines = text.splitlines() code_lines: list[str] = [] in_block = False for raw in lines: s = raw.strip() if not s: continue if family == "py": if s.startswith("#"): continue code_lines.append(raw) else: if in_block: if "/" in s: in_block = False continue if s.startswith("/"): if "*/" not in s: in_block = True continue if s.startswith("//"): continue code_lines.append(raw) return len(code_lines), "\n".join(code_lines)
+def analyze_python(text: str) -> dict[str, Any]: try: tree = ast.parse(text) except SyntaxError: return analyze_generic(text, "py")
+fn_locs: list[int] = []fn_ccns: list[int] = []public_exports = 0imports: list[str] = []max_depth = 0def walk_depth(node: ast.AST, depth: int) -> None:    nonlocal max_depth    if isinstance(node, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.With, ast.AsyncWith, ast.Match)):        depth += 1        if depth > max_depth:            max_depth = depth    for child in ast.iter_child_nodes(node):        walk_depth(child, depth)def calc_ccn(node: ast.AST) -> int:    ccn = 1    for child in ast.walk(node):        if isinstance(child, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler, ast.With, ast.AsyncWith, ast.IfExp)):            ccn += 1        elif isinstance(child, ast.BoolOp):            ccn += max(0, len(child.values) - 1)        elif isinstance(child, ast.comprehension):            ccn += 1 + len(child.ifs)        elif hasattr(ast, "match_case") and isinstance(child, ast.match_case):            ccn += 1    return ccnfor node in tree.body:    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):        if not node.name.startswith("_"):            public_exports += 1for node in ast.walk(tree):    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):        start = getattr(node, "lineno", 1)        end = getattr(node, "end_lineno", start)        fn_locs.append(max(1, end - start + 1))        fn_ccns.append(calc_ccn(node))    elif isinstance(node, ast.Import):        for alias in node.names:            imports.append(alias.name)    elif isinstance(node, ast.ImportFrom):        prefix = "." * (node.level or 0)        mod = node.module or ""        if mod:            imports.append(f"{prefix}{mod}")        for alias in node.names:            if alias.name == "*":                continue            if mod:                imports.append(f"{prefix}{mod}.{alias.name}")            else:                imports.append(f"{prefix}{alias.name}")walk_depth(tree, 0)total_ccn = sum(fn_ccns) if fn_ccns else calc_ccn(tree)max_fn_ccn = max(fn_ccns) if fn_ccns else total_ccnreturn {    "function_count": len(fn_locs),    "max_fn_loc": max(fn_locs) if fn_locs else 0,    "avg_fn_loc": round(sum(fn_locs) / len(fn_locs), 2) if fn_locs else 0.0,    "cyclomatic_complexity": max_fn_ccn,    "total_ccn": total_ccn,    "max_nesting_depth": max_depth,    "public_exports": public_exports,    "raw_imports": imports,}
+def analyze_generic(text: str, family: str) -> dict[str, Any]: loc, stripped = strip_comments_and_count_loc(text, family) fn_pat = FUNC_DEF_PATTERNS.get(family) fn_matches = list(fn_pat.finditer(stripped)) if fn_pat else [] fn_count = len(fn_matches)
+fn_locs: list[int] = []fn_ccns: list[int] = []if fn_matches:    lines = stripped.splitlines()    positions = [stripped[: m.start()].count("\n") for m in fn_matches]    for idx, start_line in enumerate(positions):        end_line = positions[idx + 1] if idx + 1 < len(positions) else len(lines)        chunk = "\n".join(lines[start_line:end_line])        fn_locs.append(max(1, end_line - start_line))        fn_ccns.append(1 + len(BRANCH_TOKEN_RE.findall(chunk)))brace_depth = 0max_depth = 0for ch in stripped:    if ch == "{":        brace_depth += 1        if brace_depth > max_depth:            max_depth = brace_depth    elif ch == "}":        brace_depth = max(0, brace_depth - 1)exp_pat = EXPORT_PATTERNS.get(family)public_exports = len(exp_pat.findall(stripped)) if exp_pat else 0raw_imports: list[str] = []if family == "js":    raw_imports = JS_IMPORT_RE.findall(stripped)elif family == "go":    raw_imports = GO_IMPORT_RE.findall(stripped)elif family == "rs":    raw_imports = [f"{a}::{b}" for a, b in RUST_USE_RE.findall(stripped)]elif family == "swift":    raw_imports = SWIFT_IMPORT_RE.findall(stripped)elif family == "java":    raw_imports = JAVA_IMPORT_RE.findall(stripped)file_ccn = 1 + len(BRANCH_TOKEN_RE.findall(stripped))max_fn_ccn = max(fn_ccns) if fn_ccns else file_ccnreturn {    "function_count": fn_count,    "max_fn_loc": max(fn_locs) if fn_locs else loc,    "avg_fn_loc": round(sum(fn_locs) / len(fn_locs), 2) if fn_locs else float(loc),    "cyclomatic_complexity": max_fn_ccn,    "total_ccn": sum(fn_ccns) if fn_ccns else file_ccn,    "max_nesting_depth": max_depth,    "public_exports": public_exports,    "raw_imports": raw_imports,}
+def resolve_local_imports( rel_path: str, family: str, raw_imports: list[str], all_files_set: set[str], stem_index: dict[str, list[str]], ) -> list[str]: targets: set[str] = set() cur_dir = Path(rel_path).parent
+for imp in raw_imports:    if family == "py":        if imp.startswith("."):            dots = len(imp) - len(imp.lstrip("."))            rem = imp.lstrip(".")            base = cur_dir            for _ in range(max(0, dots - 1)):                base = base.parent            parts = rem.split(".") if rem else []            cand_base = base.joinpath(*parts) if parts else base        else:            parts = imp.split(".")            cand_base = Path(*parts)        matched = False        for cand in (            f"{cand_base.as_posix()}.py",            f"{cand_base.as_posix()}/__init__.py",        ):            norm = os.path.normpath(cand).replace("\\", "/")            if norm in all_files_set and norm != rel_path:                targets.add(norm)                matched = True        # Also try resolving relative to common sub-roots like backend/ or src/        if not matched and not imp.startswith("."):            for prefix in ("backend", "server", "api", "src", "app"):                cand_sub = f"{prefix}/{cand_base.as_posix()}.py"                norm = os.path.normpath(cand_sub).replace("\\", "/")                if norm in all_files_set and norm != rel_path:                    targets.add(norm)                    matched = True                    break        if not matched and not imp.startswith("."):            tail = imp.split(".")[-1]            if tail in stem_index and len(stem_index[tail]) == 1:                t = stem_index[tail][0]                if t != rel_path and t.endswith(".py"):                    targets.add(t)    elif family == "js":        if imp.startswith("."):            base = os.path.normpath((cur_dir / imp).as_posix()).replace("\\", "/")            candidates = [base]            for ext in (".ts", ".tsx", ".js", ".jsx", ".mjs"):                candidates.append(base + ext)                candidates.append(f"{base}/index{ext}")            for cand in candidates:                if cand in all_files_set and cand != rel_path:                    targets.add(cand)                    break    elif family == "rs":        tail = imp.split("::")[-1]        if tail in stem_index:            for cand in stem_index[tail]:                if cand.endswith(".rs") and cand != rel_path:                    targets.add(cand)    elif family in {"go", "java", "swift"}:        tail = imp.split("/")[-1].split(".")[-1]        if tail in stem_index and len(stem_index[tail]) <= 2:            for cand in stem_index[tail]:                if cand != rel_path:                    targets.add(cand)return sorted(targets)
+def find_tarjan_cycles(graph: dict[str, list[str]]) -> list[list[str]]: index_counter = [0] stack: list[str] = [] on_stack: set[str] = set() index: dict[str, int] = {} lowlink: dict[str, int] = {} sccs: list[list[str]] = []
+sys.setrecursionlimit(max(sys.getrecursionlimit(), len(graph) * 4 + 1000))def strongconnect(node: str) -> None:    index[node] = index_counter[0]    lowlink[node] = index_counter[0]    index_counter[0] += 1    stack.append(node)    on_stack.add(node)    for nxt in graph.get(node, []):        if nxt not in index:            strongconnect(nxt)            lowlink[node] = min(lowlink[node], lowlink[nxt])        elif nxt in on_stack:            lowlink[node] = min(lowlink[node], index[nxt])    if lowlink[node] == index[node]:        comp: list[str] = []        while True:            w = stack.pop()            on_stack.remove(w)            comp.append(w)            if w == node:                break        if len(comp) > 1:            sccs.append(sorted(comp))for n in sorted(graph.keys()):    if n not in index:        strongconnect(n)return sccs
+def collect_git_behavior(repo: Path, days: int, tracked_files: set[str]) -> tuple[dict[str, int], dict[str, float], int]: freq: dict[str, int] = defaultdict(int) cochange: dict[tuple[str, str], int] = defaultdict(int) total_commits = 0
+try:    proc = subprocess.run(        ["git", "-C", str(repo), "log", f"--since={days} days ago", "--name-only", "--pretty=format:__COMMIT__:%H"],        capture_output=True,        text=True,        timeout=20,        check=False,    )    if proc.returncode != 0:        return {}, {}, 0except (OSError, subprocess.SubprocessError):    return {}, {}, 0commit_files: list[str] = []def flush_commit(files: list[str]) -> None:    uniq = sorted({f for f in files if f in tracked_files})    if not uniq or len(uniq) > 40:        return    for f in uniq:        freq[f] += 1    for i in range(len(uniq)):        for j in range(i + 1, len(uniq)):            a, b = uniq[i], uniq[j]            if Path(a).parent != Path(b).parent:                cochange[(a, b)] += 1for line in proc.stdout.splitlines():    s = line.strip()    if not s:        continue    if s.startswith("__COMMIT__:"):        if commit_files:            flush_commit(commit_files)        commit_files = []        total_commits += 1    else:        commit_files.append(s.replace("\\", "/"))if commit_files:    flush_commit(commit_files)max_coupling: dict[str, float] = defaultdict(float)for (a, b), count in cochange.items():    if count < 2:        continue    ratio_a = count / max(1, freq[a])    ratio_b = count / max(1, freq[b])    max_coupling[a] = max(max_coupling[a], round(ratio_a, 3))    max_coupling[b] = max(max_coupling[b], round(ratio_b, 3))return dict(freq), dict(max_coupling), total_commits
+def check_layer_rules(graph: dict[str, list[str]], rules: list[dict[str, Any]]) -> list[dict[str, str]]: violations: list[dict[str, str]] = [] for rule in rules: src_glob = str(rule.get("from", "")) dst_glob = str(rule.get("forbid", "")) name = str(rule.get("name", f"{src_glob} -x-> {dst_glob}")) if not src_glob or not dst_glob: continue for src, targets in graph.items(): if not glob_match(src, src_glob): continue for dst in targets: if glob_match(dst, dst_glob): violations.append({"rule": name, "from": src, "to": dst}) return violations
+def percentile(values: list[float], p: float) -> float: if not values: return 0.0 s = sorted(values) k = (len(s) - 1) * (p / 100.0) f = math.floor(k) c = math.ceil(k) if f == c: return round(float(s[int(k)]), 2) return round(float(s[f] * (c - k) + s[c] * (k - f)), 2)
+def collect(repo: Path, cfg: dict[str, Any]) -> dict[str, Any]: ignore_dirs = set(DEFAULT_IGNORE_DIRS) | set(cfg.get("ignore_dirs", [])) ignore_globs = [str(g) for g in cfg.get("ignore_globs", [])] git_days = int(cfg.get("git_history_days", 180))
+discovered: list[Path] = []for root, dirs, files in os.walk(repo):    dirs[:] = [d for d in dirs if d not in ignore_dirs and not d.startswith(".git")]    for fname in files:        fpath = Path(root) / fname        if fpath.suffix.lower() not in SOURCE_EXTS:            continue        rel = fpath.relative_to(repo).as_posix()        if any(glob_match(rel, g) for g in ignore_globs):            continue        discovered.append(fpath)all_rel_set = {p.relative_to(repo).as_posix() for p in discovered}stem_index: dict[str, list[str]] = defaultdict(list)for rel in all_rel_set:    stem_index[Path(rel).stem].append(rel)file_records: dict[str, dict[str, Any]] = {}graph: dict[str, list[str]] = {}fan_in: dict[str, int] = defaultdict(int)for fpath in sorted(discovered):    rel = fpath.relative_to(repo).as_posix()    ext = fpath.suffix.lower()    fam = lang_family(ext)    text = fpath.read_text(encoding="utf-8", errors="ignore")    loc, _ = strip_comments_and_count_loc(text, fam)    is_test = bool(TEST_PATH_RE.search(rel))    assertions = len(ASSERTION_RE.findall(text)) if is_test else 0    stats = analyze_python(text) if fam == "py" else analyze_generic(text, fam)    local_deps = resolve_local_imports(rel, fam, stats.pop("raw_imports", []), all_rel_set, stem_index)    if not is_test:        graph[rel] = local_deps        for dep in local_deps:            fan_in[dep] += 1    file_records[rel] = {        "path": rel,        "lang": fam,        "is_test": is_test,        "loc": loc,        "assertions": assertions,        "fan_out": len(local_deps),        "fan_in": 0,        "deps": local_deps,        **stats,    }for rel, rec in file_records.items():    fi = fan_in.get(rel, 0)    fo = rec["fan_out"]    rec["fan_in"] = fi    rec["instability"] = round(fo / (fi + fo), 3) if (fi + fo) > 0 else 0.0    rec["is_shallow_candidate"] = (        not rec["is_test"]        and 0 < rec["loc"] <= 20        and rec["public_exports"] >= 1        and rec["cyclomatic_complexity"] <= 2        and not rel.endswith("__init__.py")        and not rel.endswith("index.ts")        and not rel.endswith("index.js")    )cycles = find_tarjan_cycles(graph)layer_violations = check_layer_rules(graph, cfg.get("layer_rules", []))source_files = [r for r in file_records.values() if not r["is_test"]]test_files = [r for r in file_records.values() if r["is_test"]]git_freq, git_coupling, total_commits = collect_git_behavior(    repo, git_days, {r["path"] for r in source_files})max_freq = max(git_freq.values(), default=1) or 1max_ccn = max((r["cyclomatic_complexity"] for r in source_files), default=1) or 1max_fo = max((r["fan_out"] for r in source_files), default=1) or 1max_loc = max((r["loc"] for r in source_files), default=1) or 1for rec in source_files:    p = rec["path"]    cf = git_freq.get(p, 0)    cc = git_coupling.get(p, 0.0)    rec["commit_freq"] = cf    rec["change_coupling"] = cc    norm_freq = cf / max_freq if max_freq > 0 else 0.0    norm_ccn = min(1.0, rec["cyclomatic_complexity"] / max(15.0, float(max_ccn)))    norm_fo = min(1.0, rec["fan_out"] / max(8.0, float(max_fo)))    norm_loc = min(1.0, rec["loc"] / max(300.0, float(max_loc)))    debt = 0.40 * norm_ccn + 0.25 * norm_fo + 0.20 * cc + 0.15 * norm_loc    weight = 0.30 + 0.70 * norm_freq if total_commits >= 3 else 1.0    rec["debt_score"] = round(debt * 100.0, 2)    rec["hotspot_priority"] = round(weight * debt * 100.0, 2)hotspots = sorted(source_files, key=lambda r: r["hotspot_priority"], reverse=True)[:10]ccns = [float(r["cyclomatic_complexity"]) for r in source_files]fn_locs = [float(r["max_fn_loc"]) for r in source_files]oversized = [r for r in source_files if r["loc"] > 400]shallow = [r for r in source_files if r["is_shallow_candidate"]]high_fan_out = [r for r in source_files if r["fan_out"] >= 10]total_src_loc = sum(r["loc"] for r in source_files)total_test_loc = sum(r["loc"] for r in test_files)total_assertions = sum(r["assertions"] for r in test_files)summary = {    "total_source_files": len(source_files),    "total_test_files": len(test_files),    "total_source_loc": total_src_loc,    "total_test_loc": total_test_loc,    "total_assertions": total_assertions,    "test_to_source_ratio": round(total_test_loc / max(1, total_src_loc), 3),    "avg_ccn": round(sum(ccns) / max(1, len(ccns)), 2),    "p90_ccn": percentile(ccns, 90),    "max_ccn": max(ccns) if ccns else 0.0,    "p90_max_fn_loc": percentile(fn_locs, 90),    "oversized_file_count": len(oversized),    "oversized_file_ratio": round(len(oversized) / max(1, len(source_files)), 4),    "shallow_file_count": len(shallow),    "shallow_file_ratio": round(len(shallow) / max(1, len(source_files)), 4),    "high_fan_out_count": len(high_fan_out),    "cycle_count": len(cycles),    "layer_violation_count": len(layer_violations),    "git_commits_analyzed": total_commits,    "top10_avg_debt": round(sum(h["debt_score"] for h in hotspots) / max(1, len(hotspots)), 2),}return {    "timestamp": datetime.now(timezone.utc).isoformat(),    "repo": str(repo.resolve()),    "summary": summary,    "circular_dependencies": cycles,    "layer_violations": layer_violations,    "hotspot_top10": [        {            "path": h["path"],            "loc": h["loc"],            "cyclomatic_complexity": h["cyclomatic_complexity"],            "max_fn_loc": h["max_fn_loc"],            "fan_in": h["fan_in"],            "fan_out": h["fan_out"],            "commit_freq": h["commit_freq"],            "change_coupling": h["change_coupling"],            "debt_score": h["debt_score"],            "hotspot_priority": h["hotspot_priority"],        }        for h in hotspots    ],    "files": file_records,}
+def main() -> int: parser = argparse.ArgumentParser(description="Collect deterministic architecture metrics.") parser.add_argument("--repo", default=".", help="Path to repository root") parser.add_argument("--config", default=".arch-loop.yaml", help="Optional config YAML/JSON path") parser.add_argument("--out", default="", help="Output JSON file path (default: stdout)") args = parser.parse_args()
+repo = Path(args.repo).resolve()if not repo.exists():    print(json.dumps({"error": f"Repo path does not exist: {repo}"}), file=sys.stderr)    return 1cfg_path = Path(args.config)if not cfg_path.is_absolute():    cfg_path = repo / cfg_pathcfg = load_simple_config(cfg_path)result = collect(repo, cfg)payload = json.dumps(result, indent=2, ensure_ascii=False)if args.out:    out_path = Path(args.out)    out_path.parent.mkdir(parents=True, exist_ok=True)    out_path.write_text(payload + "\n", encoding="utf-8")else:    print(payload)return 0
+if name == "main": raise SystemExit(main()) '''
+GATES_PY = r'''#!/usr/bin/env python3 """Deterministic hard-gate runner for arch-feedback-loop."""
+from future import annotations
+import argparse import json import shutil import subprocess import sys from pathlib import Path from typing import Any
+sys.path.insert(0, str(Path(file).resolve().parent)) from collect_metrics import load_simple_config
+def detect_commands(repo: Path) -> tuple[list[str], list[str]]: """Auto-detect build and test commands for single-stack or dual-stack repos.""" build_cmds: list[str] = [] test_cmds: list[str] = []
+candidates = [repo]for sub in ("backend", "server", "api", "frontend", "web", "client", "app"):    p = repo / sub    if p.is_dir():        candidates.append(p)for folder in candidates:    rel = "." if folder == repo else folder.relative_to(repo).as_posix()    prefix = "" if rel == "." else f"cd {rel} && "    pkg = folder / "package.json"    if pkg.exists():        try:            data = json.loads(pkg.read_text(encoding="utf-8"))            scripts = data.get("scripts", {})            if "build" in scripts:                build_cmds.append(f"{prefix}npm run build")            if "typecheck" in scripts:                build_cmds.append(f"{prefix}npm run typecheck")            if "test" in scripts and "no test specified" not in str(scripts["test"]):                tcmd = f"{prefix}npm test -- --watchAll=false" if "react-scripts" in str(scripts["test"]) else f"{prefix}npm test"                test_cmds.append(tcmd)        except (OSError, json.JSONDecodeError):            pass    if (folder / "pyproject.toml").exists() or (folder / "pytest.ini").exists() or (folder / "requirements.txt").exists():        build_cmds.append(f"{prefix}python3 -m compileall -q .")        if (folder / "tests").exists() or list(folder.glob("test_*.py")):            if shutil.which("pytest"):                test_cmds.append(f"{prefix}pytest -q")            else:                test_cmds.append(f"{prefix}python3 -m unittest discover -q")    if (folder / "Cargo.toml").exists():        build_cmds.append(f"{prefix}cargo check")        test_cmds.append(f"{prefix}cargo test")    if (folder / "go.mod").exists():        build_cmds.append(f"{prefix}go build ./...")        test_cmds.append(f"{prefix}go test ./...")    if (folder / "Package.swift").exists():        build_cmds.append(f"{prefix}swift build")        test_cmds.append(f"{prefix}swift test")return build_cmds, test_cmds
+def run_shell(cmd: str, repo: Path, timeout: int) -> dict[str, Any]: try: proc = subprocess.run( cmd, cwd=str(repo), shell=True, capture_output=True, text=True, timeout=timeout, check=False, ) tail = (proc.stdout + "\n" + proc.stderr).strip().splitlines()[-15:] return { "command": cmd, "passed": proc.returncode == 0, "exit_code": proc.returncode, "output_tail": "\n".join(tail), } except subprocess.TimeoutExpired: return { "command": cmd, "passed": False, "exit_code": 124, "output_tail": f"Timed out after {timeout}s", }
+def main() -> int: parser = argparse.ArgumentParser(description="Run deterministic architecture hard gates.") parser.add_argument("--repo", default=".", help="Path to repository root") parser.add_argument("--config", default=".arch-loop.yaml", help="Config file path") parser.add_argument("--baseline", default="", help="Optional baseline metrics JSON") parser.add_argument("--current", required=True, help="Current metrics JSON") parser.add_argument("--timeout", type=int, default=180, help="Per-command timeout in seconds") args = parser.parse_args()
+repo = Path(args.repo).resolve()cfg_path = Path(args.config)if not cfg_path.is_absolute():    cfg_path = repo / cfg_pathcfg = load_simple_config(cfg_path)current = json.loads(Path(args.current).read_text(encoding="utf-8"))baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8")) if args.baseline and Path(args.baseline).exists() else Nonebuild_cmds = [str(c) for c in cfg.get("build_commands", [])]test_cmds = [str(c) for c in cfg.get("test_commands", [])]if not build_cmds and not test_cmds:    build_cmds, test_cmds = detect_commands(repo)gates: list[dict[str, Any]] = []for cmd in build_cmds:    gates.append({"gate": "build", **run_shell(cmd, repo, args.timeout)})for cmd in test_cmds:    gates.append({"gate": "unit_tests", **run_shell(cmd, repo, args.timeout)})cur_cycles = current.get("summary", {}).get("cycle_count", 0)base_cycles = baseline.get("summary", {}).get("cycle_count", cur_cycles) if baseline else cur_cyclesgates.append({    "gate": "no_new_cycles",    "passed": cur_cycles <= base_cycles,    "baseline_cycles": base_cycles,    "current_cycles": cur_cycles,})cur_layers = current.get("summary", {}).get("layer_violation_count", 0)base_layers = baseline.get("summary", {}).get("layer_violation_count", cur_layers) if baseline else cur_layersgates.append({    "gate": "layer_rules",    "passed": cur_layers <= base_layers,    "baseline_violations": base_layers,    "current_violations": cur_layers,})all_passed = all(g["passed"] for g in gates)report = {    "passed": all_passed,    "gates": gates,    "detected_no_tests_warning": len(test_cmds) == 0,}print(json.dumps(report, indent=2, ensure_ascii=False))return 0 if all_passed else 1
+if name == "main": raise SystemExit(main()) '''
+SCORE_PY = r'''#!/usr/bin/env python3 """Hotspot-weighted architecture health scorer, ratchet guard, and stop-condition evaluator."""
+from future import annotations
+import argparse import json import sys from pathlib import Path from typing import Any
+sys.path.insert(0, str(Path(file).resolve().parent)) from collect_metrics import load_simple_config
+def clamp(val: float, lo: float = 0.0, hi: float = 100.0) -> float: return max(lo, min(hi, val))
+def compute_health_score(metrics: dict[str, Any]) -> dict[str, Any]: s = metrics.get("summary", {}) n_src = max(1, int(s.get("total_source_files", 1)))
+# 1. Complexity Health (30%)p90_ccn = float(s.get("p90_ccn", 0.0))max_ccn = float(s.get("max_ccn", 0.0))oversized_ratio = float(s.get("oversized_file_ratio", 0.0))complexity_score = clamp(    100.0    - max(0.0, p90_ccn - 8.0) * 3.0    - max(0.0, max_ccn - 15.0) * 1.2    - oversized_ratio * 120.0)# 2. Dependency & Cycle Health (25%)cycles = int(s.get("cycle_count", 0))layer_violations = int(s.get("layer_violation_count", 0))high_fo_ratio = int(s.get("high_fan_out_count", 0)) / n_srcdependency_score = clamp(    100.0 - cycles * 18.0 - layer_violations * 12.0 - high_fo_ratio * 80.0)# 3. Module Depth & Cohesion Health (20%)shallow_ratio = float(s.get("shallow_file_ratio", 0.0))p90_fn_loc = float(s.get("p90_max_fn_loc", 0.0))depth_score = clamp(    100.0 - shallow_ratio * 140.0 - max(0.0, p90_fn_loc - 50.0) * 0.7)# 4. Hotspot Debt Health (15%)top10_debt = float(s.get("top10_avg_debt", 0.0))hotspot_score = clamp(100.0 - top10_debt)# 5. Safety Net Health (10%)test_ratio = float(s.get("test_to_source_ratio", 0.0))assertions = int(s.get("total_assertions", 0))ratio_part = min(1.0, test_ratio / 0.5) * 70.0assert_part = min(1.0, assertions / max(5.0, n_src * 2.0)) * 30.0safety_score = clamp(ratio_part + assert_part)total = round(    0.30 * complexity_score    + 0.25 * dependency_score    + 0.20 * depth_score    + 0.15 * hotspot_score    + 0.10 * safety_score,    2,)return {    "health_score": total,    "subscores": {        "complexity": round(complexity_score, 2),        "dependency": round(dependency_score, 2),        "module_depth": round(depth_score, 2),        "hotspot_debt": round(hotspot_score, 2),        "safety_net": round(safety_score, 2),    },}
+def evaluate_ratchet(base_m: dict[str, Any], cur_m: dict[str, Any], base_s: dict[str, Any], cur_s: dict[str, Any]) -> list[str]: reasons: list[str] = [] bs = base_m.get("summary", {}) cs = cur_m.get("summary", {})
+if cs.get("cycle_count", 0) > bs.get("cycle_count", 0):    reasons.append(f"Cycle regression: {bs.get('cycle_count')} -> {cs.get('cycle_count')}")if cs.get("layer_violation_count", 0) > bs.get("layer_violation_count", 0):    reasons.append(f"Layer violation regression: {bs.get('layer_violation_count')} -> {cs.get('layer_violation_count')}")if cs.get("total_assertions", 0) < bs.get("total_assertions", 0):    reasons.append(f"Test assertion drop detected: {bs.get('total_assertions')} -> {cs.get('total_assertions')}")b_files = max(1, int(bs.get("total_source_files", 1)))c_files = int(cs.get("total_source_files", 1))b_shallow = float(bs.get("shallow_file_ratio", 0.0))c_shallow = float(cs.get("shallow_file_ratio", 0.0))if (c_files - b_files) / b_files > 0.20 and (c_shallow - b_shallow) > 0.05:    reasons.append(        f"Shallow-module sprawl suspected: files {b_files}->{c_files}, shallow_ratio {b_shallow:.2f}->{c_shallow:.2f}"    )delta = round(cur_s["health_score"] - base_s["health_score"], 2)if delta < 0.0:    reasons.append(f"Net health score regressed: {base_s['health_score']} -> {cur_s['health_score']} ({delta})")for key, b_val in base_s["subscores"].items():    c_val = cur_s["subscores"][key]    if c_val - b_val < -5.0:        reasons.append(f"Secondary subscore '{key}' regressed severely: {b_val} -> {c_val}")return reasons
+def main() -> int: parser = argparse.ArgumentParser(description="Score architecture delta and evaluate termination rules.") parser.add_argument("--baseline", required=True, help="Baseline metrics JSON") parser.add_argument("--current", required=True, help="Current metrics JSON") parser.add_argument("--history", default="", help="Optional history JSON list of past cycle deltas") parser.add_argument("--config", default=".arch-loop.yaml", help="Optional config file") parser.add_argument("--iteration", type=int, default=1, help="Current 1-based iteration number") args = parser.parse_args()
+cfg = load_simple_config(Path(args.config)) if args.config else {}target_score = float(cfg.get("target_health_score", 85.0))max_iterations = int(cfg.get("max_iterations", 5))min_delta = float(cfg.get("min_delta_per_cycle", 1.5))stagnation_window = int(cfg.get("stagnation_window", 2))base_m = json.loads(Path(args.baseline).read_text(encoding="utf-8"))cur_m = json.loads(Path(args.current).read_text(encoding="utf-8"))base_s = compute_health_score(base_m)cur_s = compute_health_score(cur_m)delta = round(cur_s["health_score"] - base_s["health_score"], 2)ratchet_failures = evaluate_ratchet(base_m, cur_m, base_s, cur_s)accepted = len(ratchet_failures) == 0past_deltas: list[float] = []if args.history and Path(args.history).exists():    try:        hist = json.loads(Path(args.history).read_text(encoding="utf-8"))        if isinstance(hist, list):            past_deltas = [float(item.get("score_delta", 0.0)) for item in hist if item.get("accepted")]    except (OSError, json.JSONDecodeError):        passrecent_deltas = (past_deltas + [delta]) if accepted else past_deltasshould_stop = Falsestop_reason = "CONTINUE"if not accepted:    stop_reason = "RATCHET_REJECTED"elif cur_s["health_score"] >= target_score:    should_stop = True    stop_reason = "TARGET_REACHED"elif args.iteration >= max_iterations:    should_stop = True    stop_reason = "MAX_ITERATIONS"elif len(recent_deltas) >= stagnation_window and all(d < min_delta for d in recent_deltas[-stagnation_window:]):    should_stop = True    stop_reason = "DIMINISHING_RETURNS"out = {    "iteration": args.iteration,    "baseline": base_s,    "current": cur_s,    "score_delta": delta,    "accepted": accepted,    "ratchet_failures": ratchet_failures,    "should_stop": should_stop,    "stop_reason": stop_reason,    "thresholds": {        "target_health_score": target_score,        "max_iterations": max_iterations,        "min_delta_per_cycle": min_delta,        "stagnation_window": stagnation_window,    },}print(json.dumps(out, indent=2, ensure_ascii=False))return 0 if accepted else 2
+if name == "main": raise SystemExit(main()) '''
+RUBRIC_MD = r'''# Architecture Review Rubric (Fresh-Context Judge)
+Use this rubric in a fresh review context with ONLY the git diff, project GLOSSARY.md (if any), and the cycle plan. Do not read the refactorer's reasoning trace.
+1. Module Depth (Deep vs Shallow Modules)
+Deep Module (Good): Hides substantial internal complexity behind a small, stable, domain-named interface. Callers become simpler.
+Shallow Module (Reject): Wraps a single function call, forwards identical parameters unchanged, or splits one coherent 60-line workflow into 6 tiny files that force readers to jump across files.
+2. The Deletion Test
+For every newly created file, class, or helper function in the diff, ask:
+"If I inline or delete this abstraction right now, does complexity genuinely spill into multiple callers, or does the codebase get simpler?"
+If deleting it makes callers simpler or leaves complexity unchanged, flag as FAIL (Shallow Abstraction).
+3. Behavioral and Contract Preservation
+Public API routes, CLI flags, request/response schemas, database schemas, and error status codes remain compatible unless explicitly planned.
+UI components preserve conditional rendering branches, state hooks, and accessibility attributes.
+Error handling does not silently swallow exceptions (except: pass or empty catch {}).
+4. Test Integrity
+No existing assertions were deleted, commented out, or relaxed (toEqual weakened to toBeTruthy).
+New tests assert real observable behavior rather than mocking the unit under test into tautologies.
+5. Required Output Format
+Return strictly one verdict block:
+VERDICT: APPROVE | REJECTFINDINGS:- [file:line] (CRITICAL|MINOR) Description of defect and concrete fix.DELETION_TEST_CHECK:- [new_symbol_or_file] PASS | FAIL - one-line reason.
+Reject if there is ANY CRITICAL finding or ANY FAIL on the Deletion Test. '''
+MATRIX_MD = r'''# Smell-to-Refactoring Decision Matrix
+Select the lowest-risk structural refactoring matching the top hotspot defect in baseline.json.
+
+Detected Signal in Metrics
+Likely Architectural Smell
+Preferred Refactoring Technique
+Risk
+Prerequisite
+cycle_count > 0
+Circular dependency between modules
+Extract shared types/interface module, invert dependency via callback/DI, or introduce domain event
+Medium
+Characterization tests on both sides of cycle
+layer_violation_count > 0
+Lower layer importing UI/route or cross-domain direct DB call
+Move shared contract to domain layer; wrap external boundary with Anti-Corruption Layer (ACL)
+Medium
+Verify import graph with collect_metrics.py
+cyclomatic_complexity > 15 and max_nesting_depth > 4
+Deeply nested conditionals / flag-driven branching
+Apply guard clauses (early returns), replace conditionals with dispatch table or polymorphism
+Low
+Mutation probe on key branches
+loc > 400 and high fan_in + fan_out
+God module mixing I/O, orchestration, and pure rules
+Separate pure domain logic (functional core) from I/O adapters (imperative shell)
+Medium
+Golden master / characterization tests
+High change_coupling (> 0.4) across folders
+Shotgun surgery / split cohesive feature by technical layer
+Co-locate tightly co-changing files into a vertical feature slice; consolidate duplicated contracts
+Medium
+Full integration test pass
+High shallow_file_ratio (> 0.15)
+Over-fragmented pass-through layers
+Inline trivial wrappers; merge tightly coupled shallow modules into one deep module
+Low
+Deletion Test passes
+Low test_to_source_ratio in hot module
+Untestable tightly coupled side effects
+Extract Seam (inject clock, HTTP client, or repository interface) and add unit tests first
+Low
+None (this IS the prerequisite step)
+'''
+
+
+
+
+ANTI_RAT_MD = r'''# Anti-Rationalization Rules (Red Lines)
+When running iterative refactoring, reject these common agent rationalizations immediately:
+
+Common Rationalization
+Why It Fails
+Mandatory Action
+"I extracted 6 small helper files so p90_ccn dropped."
+Trades local complexity for cross-file cognitive load (Goodhart's Law).
+Merge back into a cohesive deep module unless each file passes the Deletion Test.
+"The old test was brittle after my refactor, so I removed one assertion."
+Silently weakens the safety net and hides regressions.
+Restore the assertion or prove with contract evidence why behavior intentionally changed, and keep total assertions non-decreasing.
+"Tests aren't set up in this repo, so I skipped Phase 2 guards and refactored directly."
+Blind refactoring on hot code causes silent breakage.
+Add at least minimal characterization tests or smoke verification for the target module first.
+"While editing Module A, I also cleaned up Modules B and C."
+Violates One Leverage Target Per Cycle and muddies rollback attribution.
+Revert unrelated changes in B and C; queue them for later cycles if they rank at the top.
+"The score went up by 0.2 points, let's keep running 5 more cycles."
+Causes low-value churn and token waste.
+Obey min_delta_per_cycle and stagnation_window circuit breakers.
+"Static metrics look fine to me by reading the file."
+LLM estimation drifts and hallucinates counts.
+Always cite exact JSON fields from collect_metrics.py and score_delta.py.
+'''
+
+
+CONFIG_YAML = r'''# Example configuration for arch-feedback-loop
+Copy to .arch-loop.yaml in your target repository root and customize.
+target_health_score: 85 max_iterations: 5 min_delta_per_cycle: 1.5 stagnation_window: 2 max_retries_per_cycle: 2 git_history_days: 180
+Optional: override auto-detected build and test commands
+build_commands:
+- "python3 -m compileall -q backend"
+- "cd frontend && npm run build"
+test_commands:
+- "pytest -q"
+- "cd frontend && npm test -- --run"
+ignore_dirs:
+"migrations"
+"generated"
+ignore_globs:
+"*.min.js"
+"/*.d.ts"
+Optional architectural boundary rules (forbid imports matching from -> forbid)
+layer_rules:
+name: "domain-must-not-import-ui" from: "/domain/" forbid: "/ui/"
+name: "core-must-not-import-routes" from: "/core/" forbid: "/routes/" '''
+1. Stage skill directory
+tmp = Path(tempfile.mkdtemp(prefix="arch_verify_")) skill_root = tmp / "arch-feedback-loop" for sub in ("scripts", "references", "templates"): (skill_root / sub).mkdir(parents=True)
+(skill_root / "SKILL.md").write_text(SKILL_MD, encoding="utf-8") (skill_root / "scripts" / "collect_metrics.py").write_text(COLLECT_PY, encoding="utf-8") (skill_root / "scripts" / "check_gates.py").write_text(GATES_PY, encoding="utf-8") (skill_root / "scripts" / "score_delta.py").write_text(SCORE_PY, encoding="utf-8") (skill_root / "references" / "arch-rubric.md").write_text(RUBRIC_MD, encoding="utf-8") (skill_root / "references" / "refactor-matrix.md").write_text(MATRIX_MD, encoding="utf-8") (skill_root / "references" / "anti-rationalization.md").write_text(ANTI_RAT_MD, encoding="utf-8") (skill_root / "templates" / "arch-config.example.yaml").write_text(CONFIG_YAML, encoding="utf-8")
+2. Build synthetic dual-stack repo (Python + React/TS) to stress-test all 5 scenarios
+repo = tmp / "mock_icloudspace" (repo / "backend" / "domain").mkdir(parents=True) (repo / "backend" / "routes").mkdir(parents=True) (repo / "backend" / "tests").mkdir(parents=True) (repo / "frontend" / "src").mkdir(parents=True) (repo / "backend" / "init.py").write_text("") (repo / "backend" / "domain" / "init.py").write_text("") (repo / "backend" / "routes" / "init.py").write_text("") (repo / ".arch-loop.yaml").write_text("""target_health_score: 85 max_iterations: 5 min_delta_per_cycle: 1.5 stagnation_window: 2 build_commands:
+"python3 -m compileall -q backend" test_commands:
+"PYTHONPATH=. python3 -m unittest discover -s backend/tests -q" layer_rules:
+name: "domain-no-routes" from: "/domain/" forbid: "/routes/" """)
+(repo / "backend" / "domain" / "sync.py").write_text("""from backend.routes import api
+def process_sync(items, mode, retry, force, dry_run, quota, flag_a, flag_b): total = 0 for item in items: if item and mode == "full": if retry > 0 and not dry_run: if force or quota > 10: if flag_a and flag_b: total += 2 elif flag_a or flag_b: total += 1 else: total += 0 elif quota > 5: total += 1 elif dry_run: if force: total += 1 elif mode == "delta": if retry > 1 or force: total += 3 else: total += 1 else: if item is not None: total += 1 return total + api.get_offset() """)
+(repo / "backend" / "routes" / "api.py").write_text("""from backend.domain import sync
+def get_offset(): return 0
+def handle_request(items): return sync.process_sync(items, "full", 1, True, False, 20, True, False) """)
+(repo / "backend" / "tests" / "test_sync.py").write_text("""import unittest from backend.routes import api
+class TestSync(unittest.TestCase): def test_handle(self): self.assertEqual(api.handle_request([1, 2]), 2) self.assertEqual(api.handle_request([]), 0) """)
+(repo / "frontend" / "src" / "App.tsx").write_text("""import { formatBytes } from './utils'; export function App({ size }: { size: number }) { if (size > 100 && size < 500) { return formatBytes(size); } return formatBytes(0); } """) (repo / "frontend" / "src" / "utils.ts").write_text("""export function formatBytes(n: number) { return n > 0 ? ${n} B : '0 B'; } """)
+scripts_dir = skill_root / "scripts"
+Case A: Baseline
+r1 = subprocess.run([sys.executable, str(scripts_dir / "collect_metrics.py"), "--repo", str(repo), "--out", str(repo / "baseline.json")], capture_output=True, text=True) assert r1.returncode == 0, r1.stderr base = json.loads((repo / "baseline.json").read_text()) assert base["summary"]["cycle_count"] == 1, f"Expected 1 cycle, got {base['circular_dependencies']}" assert base["summary"]["layer_violation_count"] == 1, f"Expected 1 layer violation, got {base['layer_violations']}" assert base["hotspot_top10"][0]["path"] == "backend/domain/sync.py", f"Unexpected top hotspot: {base['hotspot_top10'][0]}"
+rg1 = subprocess.run([sys.executable, str(scripts_dir / "check_gates.py"), "--repo", str(repo), "--current", str(repo / "baseline.json")], capture_output=True, text=True) assert rg1.returncode == 0, rg1.stdout + rg1.stderr print("PASS Case A (Baseline): cycles=1, layer_violations=1, top_hotspot=backend/domain/sync.py, gates=GREEN")
+Case B: Anti-Gaming Shallow Sprawl
+for k in range(4): (repo / "backend" / "domain" / f"wrap_{k}.py").write_text(f"def w{k}(x):\n return x\n") subprocess.run([sys.executable, str(scripts_dir / "collect_metrics.py"), "--repo", str(repo), "--out", str(repo / "gaming.json")], check=True) rs_game = subprocess.run([sys.executable, str(scripts_dir / "score_delta.py"), "--baseline", str(repo / "baseline.json"), "--current", str(repo / "gaming.json"), "--config", str(repo / ".arch-loop.yaml")], capture_output=True, text=True) assert rs_game.returncode == 2, rs_game.stdout game_out = json.loads(rs_game.stdout) assert any("Shallow-module sprawl" in r for r in game_out["ratchet_failures"]), game_out print("PASS Case B (Anti-Gaming Shallow Sprawl): rejected with RC=2 ->", game_out["ratchet_failures"]) for k in range(4): (repo / "backend" / "domain" / f"wrap_{k}.py").unlink()
+Case C: Anti-Gaming Assertion Drop
+orig_test = (repo / "backend" / "tests" / "test_sync.py").read_text() (repo / "backend" / "tests" / "test_sync.py").write_text(orig_test.replace(" self.assertEqual(api.handle_request([]), 0)\n", "")) subprocess.run([sys.executable, str(scripts_dir / "collect_metrics.py"), "--repo", str(repo), "--out", str(repo / "drop.json")], check=True) rs_drop = subprocess.run([sys.executable, str(scripts_dir / "score_delta.py"), "--baseline", str(repo / "baseline.json"), "--current", str(repo / "drop.json"), "--config", str(repo / ".arch-loop.yaml")], capture_output=True, text=True) assert rs_drop.returncode == 2, rs_drop.stdout drop_out = json.loads(rs_drop.stdout) assert any("Test assertion drop" in r for r in drop_out["ratchet_failures"]), drop_out print("PASS Case C (Anti-Gaming Assertion Drop): rejected with RC=2 ->", drop_out["ratchet_failures"]) (repo / "backend" / "tests" / "test_sync.py").write_text(orig_test)
+Case D: Legitimate Refactoring (break cycle, remove layer violation, simplify CCN, add tests)
+(repo / "backend" / "domain" / "sync.py").write_text("""def _score_item(item, mode, retry, force, dry_run, quota, flag_a, flag_b): if mode == "delta": return 3 if (retry > 1 or force) else 1 if mode != "full": return 1 if item is not None else 0 if not item: return 0 if dry_run: return 1 if force else 0 if retry <= 0: return 0 if not (force or quota > 10): return 1 if quota > 5 else 0 return int(bool(flag_a)) + int(bool(flag_b))
+def process_sync(items, mode, retry, force, dry_run, quota, flag_a, flag_b, offset=0): return sum(_score_item(it, mode, retry, force, dry_run, quota, flag_a, flag_b) for it in items) + offset """) (repo / "backend" / "routes" / "api.py").write_text("""from backend.domain import sync
+def get_offset(): return 0
+def handle_request(items): return sync.process_sync(items, "full", 1, True, False, 20, True, False, offset=get_offset()) """) (repo / "backend" / "tests" / "test_sync.py").write_text("""import unittest from backend.routes import api from backend.domain import sync
+class TestSync(unittest.TestCase): def test_handle(self): self.assertEqual(api.handle_request([1, 2]), 2) self.assertEqual(api.handle_request([]), 0)
+def test_modes(self):    self.assertEqual(sync.process_sync([1], "delta", 2, False, False, 0, False, False), 3)    self.assertEqual(sync.process_sync([1], "full", 1, True, True, 0, False, False), 1)
+""")
+subprocess.run([sys.executable, str(scripts_dir / "collect_metrics.py"), "--repo", str(repo), "--out", str(repo / "refactored.json")], check=True) rg2 = subprocess.run([sys.executable, str(scripts_dir / "check_gates.py"), "--repo", str(repo), "--baseline", str(repo / "baseline.json"), "--current", str(repo / "refactored.json")], capture_output=True, text=True) assert rg2.returncode == 0, rg2.stdout + rg2.stderr rs2 = subprocess.run([sys.executable, str(scripts_dir / "score_delta.py"), "--baseline", str(repo / "baseline.json"), "--current", str(repo / "refactored.json"), "--config", str(repo / ".arch-loop.yaml"), "--iteration", "1"], capture_output=True, text=True) assert rs2.returncode == 0, rs2.stdout ref_out = json.loads(rs2.stdout) print("PASS Case D (Legitimate Refactoring):", ref_out["baseline"]["health_score"], "->", ref_out["current"]["health_score"], "delta:", ref_out["score_delta"], "stop_reason:", ref_out["stop_reason"])
+Case E: Diminishing Returns Circuit Breaker
+(repo / "history.json").write_text(json.dumps([{"iteration": 1, "accepted": True, "score_delta": 0.4}])) rs_stop = subprocess.run([sys.executable, str(scripts_dir / "score_delta.py"), "--baseline", str(repo / "refactored.json"), "--current", str(repo / "refactored.json"), "--history", str(repo / "history.json"), "--config", str(repo / ".arch-loop.yaml"), "--iteration", "2"], capture_output=True, text=True) stop_out = json.loads(rs_stop.stdout) assert stop_out["should_stop"] is True and stop_out["stop_reason"] == "DIMINISHING_RETURNS", stop_out print("PASS Case E (Diminishing Returns):", stop_out["stop_reason"])
+Package verified skill into downloadable ZIP!
+zip_path = Path("arch-feedback-loop.zip") with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf: for f in sorted(skill_root.rglob("*")): if f.is_file(): arcname = f.relative_to(tmp).as_posix() zf.write(f, arcname)
+print("PACKAGED ZIP:", zip_path.resolve(), "size:", zip_path.stat().st_size, "bytes")
+```text?code_stdout&code_event_index=3Traceback (most recent call last):  File "<xbox-string>", line 1423, in <module>    assert base["summary"]["layer_violation_count"] == 1, f"Expected 1 layer violation, got {base['layer_violations']}"AssertionError: Expected 1 layer violation, got [{'rule': 'domain-no-routes', 'from': 'backend/domain/sync.py', 'to': 'backend/routes/__init__.py'}, {'rule': 'domain-no-routes', 'from': 'backend/domain/sync.py', 'to': 'backend/routes/api.py'}]
+Read GLOSSARY.md, README.md, and docs/adr/ if present so refactoring respects domain vocabulary and previously recorded trade-offs.
+Collect the deterministic baseline and verify initial gates:
+python3 <skill_dir>/scripts/collect_metrics.py --repo . --config .arch-loop.yaml --out .arch-state/baseline.jsonpython3 <skill_dir>/scripts/check_gates.py --repo . --config .arch-loop.yaml --current .arch-state/baseline.json
+If initial build or tests fail, stop and report the broken baseline instead of refactoring on an unstable foundation.
+Phase 1: Triage (Hotspot x Debt)
+Inspect hotspot_top10, circular_dependencies, and layer_violations in .arch-state/baseline.json.
+Exclude files or modules explicitly marked as accepted trade-offs in docs/adr/.
+Select the single highest-leverage target and write a concise cycle plan in .arch-state/plan-cycle-N.md:
+Target module or dependency defect
+Exact files expected to change
+Target metric expected to improve
+External behaviors and contracts that must remain invariant
+Phase 2: Guard and Refactor
+Check test protection around the target module. If coverage is missing or weak, write characterization tests first and confirm they pass before altering production code.
+Run a lightweight mutation probe: temporarily invert one key conditional branch in the target module, verify tests fail, then immediately revert the probe. If tests still pass, strengthen the test assertions first.
+Consult references/refactor-matrix.md to choose the lowest-risk structural refactoring for the identified smell.
+Prefer deterministic mechanical edits (formatter, linter autofix, AST or LSP refactor) before freeform edits. Keep changes tightly scoped to the Phase 1 plan.
+Phase 3: Multi-Level Verification Gate
+Level 1 - Hard Gate: Run scripts/check_gates.py:
+python3 <skill_dir>/scripts/collect_metrics.py --repo . --config .arch-loop.yaml --out .arch-state/current.jsonpython3 <skill_dir>/scripts/check_gates.py --repo . --config .arch-loop.yaml --baseline .arch-state/baseline.json --current .arch-state/current.json
+If Level 1 fails, perform targeted fixes up to max_retries_per_cycle. If still failing, execute git reset --hard HEAD and log the blocked target.
+Level 2 - Ratchet and Anti-Gaming Gate: Run scripts/score_delta.py:
+python3 <skill_dir>/scripts/score_delta.py --baseline .arch-state/baseline.json --current .arch-state/current.json --history .arch-state/history.json --config .arch-loop.yaml --iteration N
+If exit code is 2 (RATCHET_REJECTED), fix the regression or shallow-module sprawl, or roll back with git reset --hard HEAD.
+Level 3 - Fresh-Context Review: Spawn an independent subagent (or start a fresh review pass with no implementation scratchpad) given only git diff, references/arch-rubric.md, and references/anti-rationalization.md. Reject and revise if it flags shallow-module sprawl, contract drift, or weakened assertions.
+Phase 4: Ratchet Commit and Termination Check
+Append the accepted cycle metrics to .arch-state/history.json and commit atomically with the score delta in the commit message (e.g., refactor(core): decouple sync scheduler (health 68.4 -> 73.1)).
+Promote .arch-state/current.json to .arch-state/baseline.json.
+Evaluate should_stop from score_delta.py and halt if any condition holds:
+TARGET_REACHED: health_score >= target_health_score and all hard gates pass.
+DIMINISHING_RETURNS: Last stagnation_window consecutive accepted cycles each gained less than min_delta_per_cycle.
+MAX_ITERATIONS: Iteration counter reached max_iterations.
+BLOCKED: Two consecutive cycles rolled back without a valid improvement.
+Write a concise summary report in .arch-state/report.md comparing initial baseline vs final state, listing commits made, rejected ideas for docs/adr/, and remaining hotspots. Otherwise loop back to Phase 1.
+Gotchas
+Shallow clones or brand-new repos: When git history has fewer than 3 commits, hotspot frequency is flat; collect_metrics.py automatically falls back to pure structural debt weighting so triage still works.
+Monorepos with multiple stacks: Specify explicit build_commands and test_commands in .arch-loop.yaml so check_gates.py validates both backend and frontend layers.
+Repos without automated tests yet: check_gates.py flags detected_no_tests_warning: true. Do not skip Phase 2; make Cycle 1 add characterization tests around the top hotspot first. '''
+COLLECT_PY = r'''#!/usr/bin/env python3 """Deterministic multi-language architecture metrics collector.
+Zero external dependencies (Python 3.9+ stdlib only). Collects:
+File/function LOC, cyclomatic complexity, nesting depth, public exports
+Test file detection and assertion counts (anti-gaming guard)
+Local import dependency graph, fan-in/fan-out, instability, Tarjan cycles
+Configurable layer violation checks (handles top-level and nested paths)
+Git commit frequency and cross-module temporal change coupling
+Hotspot-weighted refactoring priority ranking """
+from future import annotations
+import argparse import ast import fnmatch import json import math import os import re import subprocess import sys from collections import defaultdict from datetime import datetime, timezone from pathlib import Path from typing import Any
+SOURCE_EXTS = { ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".kt", ".swift", ".zig", ".c", ".cpp", ".h", ".hpp", }
+DEFAULT_IGNORE_DIRS = { ".git", ".hg", ".svn", "node_modules", "dist", "build", "out", "target", ".venv", "venv", "env", "pycache", ".mypy_cache", ".pytest_cache", ".next", ".nuxt", ".arch-state", "vendor", "Pods", ".build", "coverage", ".turbo", ".cache", ".idea", ".vscode", }
+TEST_PATH_RE = re.compile( r"(^|/)(tests?|tests|spec|specs)/|(.|_)(test|spec).[^.]+∣test[/​]+p˙​y", re.IGNORECASE, )
+ASSERTION_RE = re.compile( r"\b(assert\w*|expect|XCTAssert\w*|assert_eq!|assert_ne!|assert!|require.\w+|should.\w+)\b" )
+BRANCH_TOKEN_RE = re.compile( r"\b(if|else\s+if|elif|for|while|case|catch|except|when|guard)\b|&&||||?(?!=)|\bmatch\b" )
+JS_IMPORT_RE = re.compile( r"""(?:import\s+(?:[^'"]+?\s+from\s+)?|export\s+[^'"]+?\s+from\s+|require\s*(\s*)'"['"]""" ) GO_IMPORT_RE = re.compile(r'^\s*(?:[a-zA-Z0-9_.]+\s+)?"([^"]+)"', re.MULTILINE) RUST_USE_RE = re.compile(r"^\s*(?:pub\s+)?use\s+(crate|super|self)::([a-zA-Z0-9_]+)", re.MULTILINE) SWIFT_IMPORT_RE = re.compile(r"^\simport\s+([A-Za-z0-9_]+)", re.MULTILINE) JAVA_IMPORT_RE = re.compile(r"^\simport\s+(?:static\s+)?([a-zA-Z0-9_.]+);", re.MULTILINE)
+FUNC_DEF_PATTERNS = { "js": re.compile( r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+\w+|^\s*(?:export\s+)?(?:const|let|var)\s+\w+\s*=\s*(?:async\s*)?[)]∗\s*=>", re.MULTILINE, ), "go": re.compile(r"^\sfunc\s+(?:[)]+\s+)?\w+", re.MULTILINE), "rs": re.compile(r"^\s(?:pub(?:[)]+)?\s+)?(?:async\s+)?fn\s+\w+", re.MULTILINE), "swift": re.compile(r"^\s*(?:public|private|internal|fileprivate|open)?\s*(?:static\s+|class\s+)?func\s+\w+", re.MULTILINE), "java": re.compile(r"^\s*(?:public|protected|private)\s+(?:static\s+)?[\w<>
+]+\s+\w+\s*(", re.MULTILINE), "zig": re.compile(r"^\s*(?:pub\s+)?fn\s+\w+", re.MULTILINE), }
+EXPORT_PATTERNS = { "js": re.compile(r"^\sexport\s+(?:default\s+)?(?:async\s+)?(?:function|class|const|let|var|type|interface|enum)\b", re.MULTILINE), "rs": re.compile(r"^\spub\s+(?:async\s+)?(?:fn|struct|enum|trait|type|const)\b", re.MULTILINE), "go": re.compile(r"^\s*(?:func|type|var|const)\s+[A-Z]\w*", re.MULTILINE), "swift": re.compile(r"^\s*(?:public|open)\s+(?:final\s+)?(?:class|struct|enum|protocol|func|var|let)\b", re.MULTILINE), "java": re.compile(r"^\spublic\s+(?:class|interface|enum|record)\b", re.MULTILINE), "zig": re.compile(r"^\spub\s+(?:fn|const|var)\b", re.MULTILINE), }
+def glob_match(rel_path: str, pattern: str) -> bool: """Match relative paths cleanly against patterns like /domain/ even at repo root.""" rel = rel_path.replace("\", "/") pat = pattern.replace("\", "/") if fnmatch.fnmatch(rel, pat) or fnmatch.fnmatch("/" + rel, pat): return True if pat.startswith("/") and fnmatch.fnmatch(rel, pat[3:]): return True return False
+def load_simple_config(config_path: Path | None) -> dict[str, Any]: """Load JSON or a clean YAML subset without external dependencies.""" if not config_path or not config_path.exists(): return {} raw = config_path.read_text(encoding="utf-8", errors="ignore") if config_path.suffix.lower() == ".json": try: return json.loads(raw) except json.JSONDecodeError: return {}
+cfg: dict[str, Any] = {}current_key: str | None = Nonecurrent_list_item: dict[str, Any] | None = Nonefor line in raw.splitlines():    stripped = line.split("#", 1)[0].rstrip()    if not stripped.strip():        continue    indent = len(line) - len(line.lstrip(" "))    text = stripped.strip()    if indent == 0 and ":" in text:        key, val = text.split(":", 1)        key = key.strip()        val = val.strip()        current_list_item = None        if not val:            cfg[key] = []            current_key = key        else:            cfg[key] = _parse_scalar(val)            current_key = None    elif current_key is not None and text.startswith("- "):        item_text = text[2:].strip()        if ":" in item_text and not (item_text.startswith('"') or item_text.startswith("'")):            k, v = item_text.split(":", 1)            current_list_item = {k.strip(): _parse_scalar(v.strip())}            cfg[current_key].append(current_list_item)        else:            current_list_item = None            cfg[current_key].append(_parse_scalar(item_text))    elif current_list_item is not None and ":" in text:        k, v = text.split(":", 1)        current_list_item[k.strip()] = _parse_scalar(v.strip())return cfg
+def _parse_scalar(val: str) -> Any: if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")): return val[1:-1] if val.startswith("[") and val.endswith("]"): inner = val[1:-1].strip() if not inner: return [] return [_parse_scalar(x.strip()) for x in inner.split(",")] low = val.lower() if low == "true": return True if low == "false": return False try: return int(val) except ValueError: pass try: return float(val) except ValueError: return val
+def lang_family(ext: str) -> str: if ext == ".py": return "py" if ext in {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}: return "js" if ext == ".go": return "go" if ext == ".rs": return "rs" if ext == ".swift": return "swift" if ext in {".java", ".kt"}: return "java" if ext == ".zig": return "zig" return "other"
+def strip_comments_and_count_loc(text: str, family: str) -> tuple[int, str]: lines = text.splitlines() code_lines: list[str] = [] in_block = False for raw in lines: s = raw.strip() if not s: continue if family == "py": if s.startswith("#"): continue code_lines.append(raw) else: if in_block: if "/" in s: in_block = False continue if s.startswith("/"): if "*/" not in s: in_block = True continue if s.startswith("//"): continue code_lines.append(raw) return len(code_lines), "\n".join(code_lines)
+def analyze_python(text: str) -> dict[str, Any]: try: tree = ast.parse(text) except SyntaxError: return analyze_generic(text, "py")
+fn_locs: list[int] = []fn_ccns: list[int] = []public_exports = 0imports: list[Any] = []max_depth = 0def walk_depth(node: ast.AST, depth: int) -> None:    nonlocal max_depth    if isinstance(node, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.With, ast.AsyncWith, ast.Match)):        depth += 1        if depth > max_depth:            max_depth = depth    for child in ast.iter_child_nodes(node):        walk_depth(child, depth)def calc_ccn(node: ast.AST) -> int:    ccn = 1    for child in ast.walk(node):        if isinstance(child, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler, ast.With, ast.AsyncWith, ast.IfExp)):            ccn += 1        elif isinstance(child, ast.BoolOp):            ccn += max(0, len(child.values) - 1)        elif isinstance(child, ast.comprehension):            ccn += 1 + len(child.ifs)        elif hasattr(ast, "match_case") and isinstance(child, ast.match_case):            ccn += 1    return ccnfor node in tree.body:    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):        if not node.name.startswith("_"):            public_exports += 1for node in ast.walk(tree):    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):        start = getattr(node, "lineno", 1)        end = getattr(node, "end_lineno", start)        fn_locs.append(max(1, end - start + 1))        fn_ccns.append(calc_ccn(node))    elif isinstance(node, ast.Import):        for alias in node.names:            imports.append({"base": alias.name, "names": []})    elif isinstance(node, ast.ImportFrom):        prefix = "." * (node.level or 0)        mod = node.module or ""        names = [a.name for a in node.names if a.name != "*"]        imports.append({"base": f"{prefix}{mod}", "names": names})walk_depth(tree, 0)total_ccn = sum(fn_ccns) if fn_ccns else calc_ccn(tree)max_fn_ccn = max(fn_ccns) if fn_ccns else total_ccnreturn {    "function_count": len(fn_locs),    "max_fn_loc": max(fn_locs) if fn_locs else 0,    "avg_fn_loc": round(sum(fn_locs) / len(fn_locs), 2) if fn_locs else 0.0,    "cyclomatic_complexity": max_fn_ccn,    "total_ccn": total_ccn,    "max_nesting_depth": max_depth,    "public_exports": public_exports,    "raw_imports": imports,}
+def analyze_generic(text: str, family: str) -> dict[str, Any]: loc, stripped = strip_comments_and_count_loc(text, family) fn_pat = FUNC_DEF_PATTERNS.get(family) fn_matches = list(fn_pat.finditer(stripped)) if fn_pat else [] fn_count = len(fn_matches)
+fn_locs: list[int] = []fn_ccns: list[int] = []if fn_matches:    lines = stripped.splitlines()    positions = [stripped[: m.start()].count("\n") for m in fn_matches]    for idx, start_line in enumerate(positions):        end_line = positions[idx + 1] if idx + 1 < len(positions) else len(lines)        chunk = "\n".join(lines[start_line:end_line])        fn_locs.append(max(1, end_line - start_line))        fn_ccns.append(1 + len(BRANCH_TOKEN_RE.findall(chunk)))brace_depth = 0max_depth = 0for ch in stripped:    if ch == "{":        brace_depth += 1        if brace_depth > max_depth:            max_depth = brace_depth    elif ch == "}":        brace_depth = max(0, brace_depth - 1)exp_pat = EXPORT_PATTERNS.get(family)public_exports = len(exp_pat.findall(stripped)) if exp_pat else 0raw_imports: list[str] = []if family == "js":    raw_imports = JS_IMPORT_RE.findall(stripped)elif family == "go":    raw_imports = GO_IMPORT_RE.findall(stripped)elif family == "rs":    raw_imports = [f"{a}::{b}" for a, b in RUST_USE_RE.findall(stripped)]elif family == "swift":    raw_imports = SWIFT_IMPORT_RE.findall(stripped)elif family == "java":    raw_imports = JAVA_IMPORT_RE.findall(stripped)file_ccn = 1 + len(BRANCH_TOKEN_RE.findall(stripped))max_fn_ccn = max(fn_ccns) if fn_ccns else file_ccnreturn {    "function_count": fn_count,    "max_fn_loc": max(fn_locs) if fn_locs else loc,    "avg_fn_loc": round(sum(fn_locs) / len(fn_locs), 2) if fn_locs else float(loc),    "cyclomatic_complexity": max_fn_ccn,    "total_ccn": sum(fn_ccns) if fn_ccns else file_ccn,    "max_nesting_depth": max_depth,    "public_exports": public_exports,    "raw_imports": raw_imports,}
+def _resolve_py_dotted(dotted: str, cur_dir: Path, rel_path: str, all_files_set: set[str]) -> str | None: if not dotted: return None if dotted.startswith("."): dots = len(dotted) - len(dotted.lstrip(".")) rem = dotted.lstrip(".") base = cur_dir for _ in range(max(0, dots - 1)): base = base.parent parts = rem.split(".") if rem else [] cand_base = base.joinpath(*parts) if parts else base else: parts = dotted.split(".") cand_base = Path(*parts)
+candidates = [    f"{cand_base.as_posix()}.py",    f"{cand_base.as_posix()}/__init__.py",]if not dotted.startswith("."):    for prefix in ("backend", "server", "api", "src", "app"):        candidates.append(f"{prefix}/{cand_base.as_posix()}.py")        candidates.append(f"{prefix}/{cand_base.as_posix()}/__init__.py")for cand in candidates:    norm = os.path.normpath(cand).replace("\\", "/")    if norm in all_files_set and norm != rel_path:        return normreturn None
+def resolve_local_imports( rel_path: str, family: str, raw_imports: list[Any], all_files_set: set[str], stem_index: dict[str, list[str]], ) -> list[str]: targets: set[str] = set() cur_dir = Path(rel_path).parent
+for imp in raw_imports:    if family == "py" and isinstance(imp, dict):        base = str(imp.get("base", ""))        names = list(imp.get("names", []))        resolved_any_child = False        for name in names:            child_dotted = f"{base}.{name}" if base and not base.endswith(".") else f"{base}{name}"            hit = _resolve_py_dotted(child_dotted, cur_dir, rel_path, all_files_set)            if hit:                targets.add(hit)                resolved_any_child = True        if not resolved_any_child and base:            hit = _resolve_py_dotted(base, cur_dir, rel_path, all_files_set)            if hit:                targets.add(hit)            elif not base.startswith("."):                tail = base.split(".")[-1]                if tail in stem_index and len(stem_index[tail]) == 1:                    t = stem_index[tail][0]                    if t != rel_path and t.endswith(".py"):                        targets.add(t)    elif family == "js" and isinstance(imp, str):        if imp.startswith("."):            base = os.path.normpath((cur_dir / imp).as_posix()).replace("\\", "/")            candidates = [base]            for ext in (".ts", ".tsx", ".js", ".jsx", ".mjs"):                candidates.append(base + ext)                candidates.append(f"{base}/index{ext}")            for cand in candidates:                if cand in all_files_set and cand != rel_path:                    targets.add(cand)                    break    elif family == "rs" and isinstance(imp, str):        tail = imp.split("::")[-1]        if tail in stem_index:            for cand in stem_index[tail]:                if cand.endswith(".rs") and cand != rel_path:                    targets.add(cand)    elif family in {"go", "java", "swift"} and isinstance(imp, str):        tail = imp.split("/")[-1].split(".")[-1]        if tail in stem_index and len(stem_index[tail]) <= 2:            for cand in stem_index[tail]:                if cand != rel_path:                    targets.add(cand)return sorted(targets)
+def find_tarjan_cycles(graph: dict[str, list[str]]) -> list[list[str]]: index_counter = [0] stack: list[str] = [] on_stack: set[str] = set() index: dict[str, int] = {} lowlink: dict[str, int] = {} sccs: list[list[str]] = []
+sys.setrecursionlimit(max(sys.getrecursionlimit(), len(graph) * 4 + 1000))def strongconnect(node: str) -> None:    index[node] = index_counter[0]    lowlink[node] = index_counter[0]    index_counter[0] += 1    stack.append(node)    on_stack.add(node)    for nxt in graph.get(node, []):        if nxt not in index:            strongconnect(nxt)            lowlink[node] = min(lowlink[node], lowlink[nxt])        elif nxt in on_stack:            lowlink[node] = min(lowlink[node], index[nxt])    if lowlink[node] == index[node]:        comp: list[str] = []        while True:            w = stack.pop()            on_stack.remove(w)            comp.append(w)            if w == node:                break        if len(comp) > 1:            sccs.append(sorted(comp))for n in sorted(graph.keys()):    if n not in index:        strongconnect(n)return sccs
+def collect_git_behavior(repo: Path, days: int, tracked_files: set[str]) -> tuple[dict[str, int], dict[str, float], int]: freq: dict[str, int] = defaultdict(int) cochange: dict[tuple[str, str], int] = defaultdict(int) total_commits = 0
+try:    proc = subprocess.run(        ["git", "-C", str(repo), "log", f"--since={days} days ago", "--name-only", "--pretty=format:__COMMIT__:%H"],        capture_output=True,        text=True,        timeout=20,        check=False,    )    if proc.returncode != 0:        return {}, {}, 0except (OSError, subprocess.SubprocessError):    return {}, {}, 0commit_files: list[str] = []def flush_commit(files: list[str]) -> None:    uniq = sorted({f for f in files if f in tracked_files})    if not uniq or len(uniq) > 40:        return    for f in uniq:        freq[f] += 1    for i in range(len(uniq)):        for j in range(i + 1, len(uniq)):            a, b = uniq[i], uniq[j]            if Path(a).parent != Path(b).parent:                cochange[(a, b)] += 1for line in proc.stdout.splitlines():    s = line.strip()    if not s:        continue    if s.startswith("__COMMIT__:"):        if commit_files:            flush_commit(commit_files)        commit_files = []        total_commits += 1    else:        commit_files.append(s.replace("\\", "/"))if commit_files:    flush_commit(commit_files)max_coupling: dict[str, float] = defaultdict(float)for (a, b), count in cochange.items():    if count < 2:        continue    ratio_a = count / max(1, freq[a])    ratio_b = count / max(1, freq[b])    max_coupling[a] = max(max_coupling[a], round(ratio_a, 3))    max_coupling[b] = max(max_coupling[b], round(ratio_b, 3))return dict(freq), dict(max_coupling), total_commits
+def check_layer_rules(graph: dict[str, list[str]], rules: list[dict[str, Any]]) -> list[dict[str, str]]: violations: list[dict[str, str]] = [] for rule in rules: src_glob = str(rule.get("from", "")) dst_glob = str(rule.get("forbid", "")) name = str(rule.get("name", f"{src_glob} -x-> {dst_glob}")) if not src_glob or not dst_glob: continue for src, targets in graph.items(): if not glob_match(src, src_glob): continue for dst in targets: if glob_match(dst, dst_glob): violations.append({"rule": name, "from": src, "to": dst}) return violations
+def percentile(values: list[float], p: float) -> float: if not values: return 0.0 s = sorted(values) k = (len(s) - 1) * (p / 100.0) f = math.floor(k) c = math.ceil(k) if f == c: return round(float(s[int(k)]), 2) return round(float(s[f] * (c - k) + s[c] * (k - f)), 2)
+def collect(repo: Path, cfg: dict[str, Any]) -> dict[str, Any]: ignore_dirs = set(DEFAULT_IGNORE_DIRS) | set(cfg.get("ignore_dirs", [])) ignore_globs = [str(g) for g in cfg.get("ignore_globs", [])] git_days = int(cfg.get("git_history_days", 180))
+discovered: list[Path] = []for root, dirs, files in os.walk(repo):    dirs[:] = [d for d in dirs if d not in ignore_dirs and not d.startswith(".git")]    for fname in files:        fpath = Path(root) / fname        if fpath.suffix.lower() not in SOURCE_EXTS:            continue        rel = fpath.relative_to(repo).as_posix()        if any(glob_match(rel, g) for g in ignore_globs):            continue        discovered.append(fpath)all_rel_set = {p.relative_to(repo).as_posix() for p in discovered}stem_index: dict[str, list[str]] = defaultdict(list)for rel in all_rel_set:    stem_index[Path(rel).stem].append(rel)file_records: dict[str, dict[str, Any]] = {}graph: dict[str, list[str]] = {}fan_in: dict[str, int] = defaultdict(int)for fpath in sorted(discovered):    rel = fpath.relative_to(repo).as_posix()    ext = fpath.suffix.lower()    fam = lang_family(ext)    text = fpath.read_text(encoding="utf-8", errors="ignore")    loc, _ = strip_comments_and_count_loc(text, fam)    is_test = bool(TEST_PATH_RE.search(rel))    assertions = len(ASSERTION_RE.findall(text)) if is_test else 0    stats = analyze_python(text) if fam == "py" else analyze_generic(text, fam)    local_deps = resolve_local_imports(rel, fam, stats.pop("raw_imports", []), all_rel_set, stem_index)    if not is_test:        graph[rel] = local_deps        for dep in local_deps:            fan_in[dep] += 1    file_records[rel] = {        "path": rel,        "lang": fam,        "is_test": is_test,        "loc": loc,        "assertions": assertions,        "fan_out": len(local_deps),        "fan_in": 0,        "deps": local_deps,        **stats,    }for rel, rec in file_records.items():    fi = fan_in.get(rel, 0)    fo = rec["fan_out"]    rec["fan_in"] = fi    rec["instability"] = round(fo / (fi + fo), 3) if (fi + fo) > 0 else 0.0    rec["is_shallow_candidate"] = (        not rec["is_test"]        and 0 < rec["loc"] <= 20        and rec["public_exports"] >= 1        and rec["cyclomatic_complexity"] <= 2        and not rel.endswith("__init__.py")        and not rel.endswith("index.ts")        and not rel.endswith("index.js")    )cycles = find_tarjan_cycles(graph)layer_violations = check_layer_rules(graph, cfg.get("layer_rules", []))source_files = [r for r in file_records.values() if not r["is_test"]]test_files = [r for r in file_records.values() if r["is_test"]]git_freq, git_coupling, total_commits = collect_git_behavior(    repo, git_days, {r["path"] for r in source_files})max_freq = max(git_freq.values(), default=1) or 1max_ccn = max((r["cyclomatic_complexity"] for r in source_files), default=1) or 1max_fo = max((r["fan_out"] for r in source_files), default=1) or 1max_loc = max((r["loc"] for r in source_files), default=1) or 1for rec in source_files:    p = rec["path"]    cf = git_freq.get(p, 0)    cc = git_coupling.get(p, 0.0)    rec["commit_freq"] = cf    rec["change_coupling"] = cc    norm_freq = cf / max_freq if max_freq > 0 else 0.0    norm_ccn = min(1.0, rec["cyclomatic_complexity"] / max(15.0, float(max_ccn)))    norm_fo = min(1.0, rec["fan_out"] / max(8.0, float(max_fo)))    norm_loc = min(1.0, rec["loc"] / max(300.0, float(max_loc)))    debt = 0.40 * norm_ccn + 0.25 * norm_fo + 0.20 * cc + 0.15 * norm_loc    weight = 0.30 + 0.70 * norm_freq if total_commits >= 3 else 1.0    rec["debt_score"] = round(debt * 100.0, 2)    rec["hotspot_priority"] = round(weight * debt * 100.0, 2)hotspots = sorted(source_files, key=lambda r: r["hotspot_priority"], reverse=True)[:10]ccns = [float(r["cyclomatic_complexity"]) for r in source_files]fn_locs = [float(r["max_fn_loc"]) for r in source_files]oversized = [r for r in source_files if r["loc"] > 400]shallow = [r for r in source_files if r["is_shallow_candidate"]]high_fan_out = [r for r in source_files if r["fan_out"] >= 10]total_src_loc = sum(r["loc"] for r in source_files)total_test_loc = sum(r["loc"] for r in test_files)total_assertions = sum(r["assertions"] for r in test_files)summary = {    "total_source_files": len(source_files),    "total_test_files": len(test_files),    "total_source_loc": total_src_loc,    "total_test_loc": total_test_loc,    "total_assertions": total_assertions,    "test_to_source_ratio": round(total_test_loc / max(1, total_src_loc), 3),    "avg_ccn": round(sum(ccns) / max(1, len(ccns)), 2),    "p90_ccn": percentile(ccns, 90),    "max_ccn": max(ccns) if ccns else 0.0,    "p90_max_fn_loc": percentile(fn_locs, 90),    "oversized_file_count": len(oversized),    "oversized_file_ratio": round(len(oversized) / max(1, len(source_files)), 4),    "shallow_file_count": len(shallow),    "shallow_file_ratio": round(len(shallow) / max(1, len(source_files)), 4),    "high_fan_out_count": len(high_fan_out),    "cycle_count": len(cycles),    "layer_violation_count": len(layer_violations),    "git_commits_analyzed": total_commits,    "top10_avg_debt": round(sum(h["debt_score"] for h in hotspots) / max(1, len(hotspots)), 2),}return {    "timestamp": datetime.now(timezone.utc).isoformat(),    "repo": str(repo.resolve()),    "summary": summary,    "circular_dependencies": cycles,    "layer_violations": layer_violations,    "hotspot_top10": [        {            "path": h["path"],            "loc": h["loc"],            "cyclomatic_complexity": h["cyclomatic_complexity"],            "max_fn_loc": h["max_fn_loc"],            "fan_in": h["fan_in"],            "fan_out": h["fan_out"],            "commit_freq": h["commit_freq"],            "change_coupling": h["change_coupling"],            "debt_score": h["debt_score"],            "hotspot_priority": h["hotspot_priority"],        }        for h in hotspots    ],    "files": file_records,}
+def main() -> int: parser = argparse.ArgumentParser(description="Collect deterministic architecture metrics.") parser.add_argument("--repo", default=".", help="Path to repository root") parser.add_argument("--config", default=".arch-loop.yaml", help="Optional config YAML/JSON path") parser.add_argument("--out", default="", help="Output JSON file path (default: stdout)") args = parser.parse_args()
+repo = Path(args.repo).resolve()if not repo.exists():    print(json.dumps({"error": f"Repo path does not exist: {repo}"}), file=sys.stderr)    return 1cfg_path = Path(args.config)if not cfg_path.is_absolute():    cfg_path = repo / cfg_pathcfg = load_simple_config(cfg_path)result = collect(repo, cfg)payload = json.dumps(result, indent=2, ensure_ascii=False)if args.out:    out_path = Path(args.out)    out_path.parent.mkdir(parents=True, exist_ok=True)    out_path.write_text(payload + "\n", encoding="utf-8")else:    print(payload)return 0
+if name == "main": raise SystemExit(main()) '''
+Reuse GATES_PY, SCORE_PY, references, config
+GATES_PY = r'''#!/usr/bin/env python3 """Deterministic hard-gate runner for arch-feedback-loop."""
+from future import annotations
+import argparse import json import shutil import subprocess import sys from pathlib import Path from typing import Any
+sys.path.insert(0, str(Path(file).resolve().parent)) from collect_metrics import load_simple_config
+def detect_commands(repo: Path) -> tuple[list[str], list[str]]: """Auto-detect build and test commands for single-stack or dual-stack repos.""" build_cmds: list[str] = [] test_cmds: list[str] = []
+candidates = [repo]for sub in ("backend", "server", "api", "frontend", "web", "client", "app"):    p = repo / sub    if p.is_dir():        candidates.append(p)for folder in candidates:    rel = "." if folder == repo else folder.relative_to(repo).as_posix()    prefix = "" if rel == "." else f"cd {rel} && "    pkg = folder / "package.json"    if pkg.exists():        try:            data = json.loads(pkg.read_text(encoding="utf-8"))            scripts = data.get("scripts", {})            if "build" in scripts:                build_cmds.append(f"{prefix}npm run build")            if "typecheck" in scripts:                build_cmds.append(f"{prefix}npm run typecheck")            if "test" in scripts and "no test specified" not in str(scripts["test"]):                tcmd = f"{prefix}npm test -- --watchAll=false" if "react-scripts" in str(scripts["test"]) else f"{prefix}npm test"                test_cmds.append(tcmd)        except (OSError, json.JSONDecodeError):            pass    if (folder / "pyproject.toml").exists() or (folder / "pytest.ini").exists() or (folder / "requirements.txt").exists():        build_cmds.append(f"{prefix}python3 -m compileall -q .")        if (folder / "tests").exists() or list(folder.glob("test_*.py")):            if shutil.which("pytest"):                test_cmds.append(f"{prefix}pytest -q")            else:                test_cmds.append(f"{prefix}python3 -m unittest discover -q")    if (folder / "Cargo.toml").exists():        build_cmds.append(f"{prefix}cargo check")        test_cmds.append(f"{prefix}cargo test")    if (folder / "go.mod").exists():        build_cmds.append(f"{prefix}go build ./...")        test_cmds.append(f"{prefix}go test ./...")    if (folder / "Package.swift").exists():        build_cmds.append(f"{prefix}swift build")        test_cmds.append(f"{prefix}swift test")return build_cmds, test_cmds
+def run_shell(cmd: str, repo: Path, timeout: int) -> dict[str, Any]: try: proc = subprocess.run( cmd, cwd=str(repo), shell=True, capture_output=True, text=True, timeout=timeout, check=False, ) tail = (proc.stdout + "\n" + proc.stderr).strip().splitlines()[-15:] return { "command": cmd, "passed": proc.returncode == 0, "exit_code": proc.returncode, "output_tail": "\n".join(tail), } except subprocess.TimeoutExpired: return { "command": cmd, "passed": False, "exit_code": 124, "output_tail": f"Timed out after {timeout}s", }
+def main() -> int: parser = argparse.ArgumentParser(description="Run deterministic architecture hard gates.") parser.add_argument("--repo", default=".", help="Path to repository root") parser.add_argument("--config", default=".arch-loop.yaml", help="Config file path") parser.add_argument("--baseline", default="", help="Optional baseline metrics JSON") parser.add_argument("--current", required=True, help="Current metrics JSON") parser.add_argument("--timeout", type=int, default=180, help="Per-command timeout in seconds") args = parser.parse_args()
+repo = Path(args.repo).resolve()cfg_path = Path(args.config)if not cfg_path.is_absolute():    cfg_path = repo / cfg_pathcfg = load_simple_config(cfg_path)current = json.loads(Path(args.current).read_text(encoding="utf-8"))baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8")) if args.baseline and Path(args.baseline).exists() else Nonebuild_cmds = [str(c) for c in cfg.get("build_commands", [])]test_cmds = [str(c) for c in cfg.get("test_commands", [])]if not build_cmds and not test_cmds:    build_cmds, test_cmds = detect_commands(repo)gates: list[dict[str, Any]] = []for cmd in build_cmds:    gates.append({"gate": "build", **run_shell(cmd, repo, args.timeout)})for cmd in test_cmds:    gates.append({"gate": "unit_tests", **run_shell(cmd, repo, args.timeout)})cur_cycles = current.get("summary", {}).get("cycle_count", 0)base_cycles = baseline.get("summary", {}).get("cycle_count", cur_cycles) if baseline else cur_cyclesgates.append({    "gate": "no_new_cycles",    "passed": cur_cycles <= base_cycles,    "baseline_cycles": base_cycles,    "current_cycles": cur_cycles,})cur_layers = current.get("summary", {}).get("layer_violation_count", 0)base_layers = baseline.get("summary", {}).get("layer_violation_count", cur_layers) if baseline else cur_layersgates.append({    "gate": "layer_rules",    "passed": cur_layers <= base_layers,    "baseline_violations": base_layers,    "current_violations": cur_layers,})all_passed = all(g["passed"] for g in gates)report = {    "passed": all_passed,    "gates": gates,    "detected_no_tests_warning": len(test_cmds) == 0,}print(json.dumps(report, indent=2, ensure_ascii=False))return 0 if all_passed else 1
+if name == "main": raise SystemExit(main()) '''
+SCORE_PY = r'''#!/usr/bin/env python3 """Hotspot-weighted architecture health scorer, ratchet guard, and stop-condition evaluator."""
+from future import annotations
+import argparse import json import sys from pathlib import Path from typing import Any
+sys.path.insert(0, str(Path(file).resolve().parent)) from collect_metrics import load_simple_config
+def clamp(val: float, lo: float = 0.0, hi: float = 100.0) -> float: return max(lo, min(hi, val))
+def compute_health_score(metrics: dict[str, Any]) -> dict[str, Any]: s = metrics.get("summary", {}) n_src = max(1, int(s.get("total_source_files", 1)))
+p90_ccn = float(s.get("p90_ccn", 0.0))max_ccn = float(s.get("max_ccn", 0.0))oversized_ratio = float(s.get("oversized_file_ratio", 0.0))complexity_score = clamp(    100.0    - max(0.0, p90_ccn - 8.0) * 3.0    - max(0.0, max_ccn - 15.0) * 1.2    - oversized_ratio * 120.0)cycles = int(s.get("cycle_count", 0))layer_violations = int(s.get("layer_violation_count", 0))high_fo_ratio = int(s.get("high_fan_out_count", 0)) / n_srcdependency_score = clamp(    100.0 - cycles * 18.0 - layer_violations * 12.0 - high_fo_ratio * 80.0)shallow_ratio = float(s.get("shallow_file_ratio", 0.0))p90_fn_loc = float(s.get("p90_max_fn_loc", 0.0))depth_score = clamp(    100.0 - shallow_ratio * 140.0 - max(0.0, p90_fn_loc - 50.0) * 0.7)top10_debt = float(s.get("top10_avg_debt", 0.0))hotspot_score = clamp(100.0 - top10_debt)test_ratio = float(s.get("test_to_source_ratio", 0.0))assertions = int(s.get("total_assertions", 0))ratio_part = min(1.0, test_ratio / 0.5) * 70.0assert_part = min(1.0, assertions / max(5.0, n_src * 2.0)) * 30.0safety_score = clamp(ratio_part + assert_part)total = round(    0.30 * complexity_score    + 0.25 * dependency_score    + 0.20 * depth_score    + 0.15 * hotspot_score    + 0.10 * safety_score,    2,)return {    "health_score": total,    "subscores": {        "complexity": round(complexity_score, 2),        "dependency": round(dependency_score, 2),        "module_depth": round(depth_score, 2),        "hotspot_debt": round(hotspot_score, 2),        "safety_net": round(safety_score, 2),    },}
+def evaluate_ratchet(base_m: dict[str, Any], cur_m: dict[str, Any], base_s: dict[str, Any], cur_s: dict[str, Any]) -> list[str]: reasons: list[str] = [] bs = base_m.get("summary", {}) cs = cur_m.get("summary", {})
+if cs.get("cycle_count", 0) > bs.get("cycle_count", 0):    reasons.append(f"Cycle regression: {bs.get('cycle_count')} -> {cs.get('cycle_count')}")if cs.get("layer_violation_count", 0) > bs.get("layer_violation_count", 0):    reasons.append(f"Layer violation regression: {bs.get('layer_violation_count')} -> {cs.get('layer_violation_count')}")if cs.get("total_assertions", 0) < bs.get("total_assertions", 0):    reasons.append(f"Test assertion drop detected: {bs.get('total_assertions')} -> {cs.get('total_assertions')}")b_files = max(1, int(bs.get("total_source_files", 1)))c_files = int(cs.get("total_source_files", 1))b_shallow = float(bs.get("shallow_file_ratio", 0.0))c_shallow = float(cs.get("shallow_file_ratio", 0.0))if (c_files - b_files) / b_files > 0.20 and (c_shallow - b_shallow) > 0.05:    reasons.append(        f"Shallow-module sprawl suspected: files {b_files}->{c_files}, shallow_ratio {b_shallow:.2f}->{c_shallow:.2f}"    )delta = round(cur_s["health_score"] - base_s["health_score"], 2)if delta < 0.0:    reasons.append(f"Net health score regressed: {base_s['health_score']} -> {cur_s['health_score']} ({delta})")for key, b_val in base_s["subscores"].items():    c_val = cur_s["subscores"][key]    if c_val - b_val < -5.0:        reasons.append(f"Secondary subscore '{key}' regressed severely: {b_val} -> {c_val}")return reasons
+def main() -> int: parser = argparse.ArgumentParser(description="Score architecture delta and evaluate termination rules.") parser.add_argument("--baseline", required=True, help="Baseline metrics JSON") parser.add_argument("--current", required=True, help="Current metrics JSON") parser.add_argument("--history", default="", help="Optional history JSON list of past cycle deltas") parser.add_argument("--config", default=".arch-loop.yaml", help="Optional config file") parser.add_argument("--iteration", type=int, default=1, help="Current 1-based iteration number") args = parser.parse_args()
+cfg = load_simple_config(Path(args.config)) if args.config else {}target_score = float(cfg.get("target_health_score", 85.0))max_iterations = int(cfg.get("max_iterations", 5))min_delta = float(cfg.get("min_delta_per_cycle", 1.5))stagnation_window = int(cfg.get("stagnation_window", 2))base_m = json.loads(Path(args.baseline).read_text(encoding="utf-8"))cur_m = json.loads(Path(args.current).read_text(encoding="utf-8"))base_s = compute_health_score(base_m)cur_s = compute_health_score(cur_m)delta = round(cur_s["health_score"] - base_s["health_score"], 2)ratchet_failures = evaluate_ratchet(base_m, cur_m, base_s, cur_s)accepted = len(ratchet_failures) == 0past_deltas: list[float] = []if args.history and Path(args.history).exists():    try:        hist = json.loads(Path(args.history).read_text(encoding="utf-8"))        if isinstance(hist, list):            past_deltas = [float(item.get("score_delta", 0.0)) for item in hist if item.get("accepted")]    except (OSError, json.JSONDecodeError):        passrecent_deltas = (past_deltas + [delta]) if accepted else past_deltasshould_stop = Falsestop_reason = "CONTINUE"if not accepted:    stop_reason = "RATCHET_REJECTED"elif cur_s["health_score"] >= target_score:    should_stop = True    stop_reason = "TARGET_REACHED"elif args.iteration >= max_iterations:    should_stop = True    stop_reason = "MAX_ITERATIONS"elif len(recent_deltas) >= stagnation_window and all(d < min_delta for d in recent_deltas[-stagnation_window:]):    should_stop = True    stop_reason = "DIMINISHING_RETURNS"out = {    "iteration": args.iteration,    "baseline": base_s,    "current": cur_s,    "score_delta": delta,    "accepted": accepted,    "ratchet_failures": ratchet_failures,    "should_stop": should_stop,    "stop_reason": stop_reason,    "thresholds": {        "target_health_score": target_score,        "max_iterations": max_iterations,        "min_delta_per_cycle": min_delta,        "stagnation_window": stagnation_window,    },}print(json.dumps(out, indent=2, ensure_ascii=False))return 0 if accepted else 2
+if name == "main": raise SystemExit(main()) '''
+RUBRIC_MD = r'''# Architecture Review Rubric (Fresh-Context Judge)
+Use this rubric in a fresh review context with ONLY the git diff, project GLOSSARY.md (if any), and the cycle plan. Do not read the refactorer's reasoning trace.
+1. Module Depth (Deep vs Shallow Modules)
+Deep Module (Good): Hides substantial internal complexity behind a small, stable, domain-named interface. Callers become simpler.
+Shallow Module (Reject): Wraps a single function call, forwards identical parameters unchanged, or splits one coherent 60-line workflow into 6 tiny files that force readers to jump across files.
+2. The Deletion Test
+For every newly created file, class, or helper function in the diff, ask:
+"If I inline or delete this abstraction right now, does complexity genuinely spill into multiple callers, or does the codebase get simpler?"
+If deleting it makes callers simpler or leaves complexity unchanged, flag as FAIL (Shallow Abstraction).
+3. Behavioral and Contract Preservation
+Public API routes, CLI flags, request/response schemas, database schemas, and error status codes remain compatible unless explicitly planned.
+UI components preserve conditional rendering branches, state hooks, and accessibility attributes.
+Error handling does not silently swallow exceptions (except: pass or empty catch {}).
+4. Test Integrity
+No existing assertions were deleted, commented out, or relaxed (toEqual weakened to toBeTruthy).
+New tests assert real observable behavior rather than mocking the unit under test into tautologies.
+5. Required Output Format
+Return strictly one verdict block:
+VERDICT: APPROVE | REJECTFINDINGS:- [file:line] (CRITICAL|MINOR) Description of defect and concrete fix.DELETION_TEST_CHECK:- [new_symbol_or_file] PASS | FAIL - one-line reason.
+Reject if there is ANY CRITICAL finding or ANY FAIL on the Deletion Test. '''
+MATRIX_MD = r'''# Smell-to-Refactoring Decision Matrix
+Select the lowest-risk structural refactoring matching the top hotspot defect in baseline.json.
+
+Detected Signal in Metrics
+Likely Architectural Smell
+Preferred Refactoring Technique
+Risk
+Prerequisite
+cycle_count > 0
+Circular dependency between modules
+Extract shared types/interface module, invert dependency via callback/DI, or introduce domain event
+Medium
+Characterization tests on both sides of cycle
+layer_violation_count > 0
+Lower layer importing UI/route or cross-domain direct DB call
+Move shared contract to domain layer; wrap external boundary with Anti-Corruption Layer (ACL)
+Medium
+Verify import graph with collect_metrics.py
+cyclomatic_complexity > 15 and max_nesting_depth > 4
+Deeply nested conditionals / flag-driven branching
+Apply guard clauses (early returns), replace conditionals with dispatch table or polymorphism
+Low
+Mutation probe on key branches
+loc > 400 and high fan_in + fan_out
+God module mixing I/O, orchestration, and pure rules
+Separate pure domain logic (functional core) from I/O adapters (imperative shell)
+Medium
+Golden master / characterization tests
+High change_coupling (> 0.4) across folders
+Shotgun surgery / split cohesive feature by technical layer
+Co-locate tightly co-changing files into a vertical feature slice; consolidate duplicated contracts
+Medium
+Full integration test pass
+High shallow_file_ratio (> 0.15)
+Over-fragmented pass-through layers
+Inline trivial wrappers; merge tightly coupled shallow modules into one deep module
+Low
+Deletion Test passes
+Low test_to_source_ratio in hot module
+Untestable tightly coupled side effects
+Extract Seam (inject clock, HTTP client, or repository interface) and add unit tests first
+Low
+None (this IS the prerequisite step)
+'''
+
+
+
+
+ANTI_RAT_MD = r'''# Anti-Rationalization Rules (Red Lines)
+When running iterative refactoring, reject these common agent rationalizations immediately:
+
+Common Rationalization
+Why It Fails
+Mandatory Action
+"I extracted 6 small helper files so p90_ccn dropped."
+Trades local complexity for cross-file cognitive load (Goodhart's Law).
+Merge back into a cohesive deep module unless each file passes the Deletion Test.
+"The old test was brittle after my refactor, so I removed one assertion."
+Silently weakens the safety net and hides regressions.
+Restore the assertion or prove with contract evidence why behavior intentionally changed, and keep total assertions non-decreasing.
+"Tests aren't set up in this repo, so I skipped Phase 2 guards and refactored directly."
+Blind refactoring on hot code causes silent breakage.
+Add at least minimal characterization tests or smoke verification for the target module first.
+"While editing Module A, I also cleaned up Modules B and C."
+Violates One Leverage Target Per Cycle and muddies rollback attribution.
+Revert unrelated changes in B and C; queue them for later cycles if they rank at the top.
+"The score went up by 0.2 points, let's keep running 5 more cycles."
+Causes low-value churn and token waste.
+Obey min_delta_per_cycle and stagnation_window circuit breakers.
+"Static metrics look fine to me by reading the file."
+LLM estimation drifts and hallucinates counts.
+Always cite exact JSON fields from collect_metrics.py and score_delta.py.
+'''
+
+
+CONFIG_YAML = r'''# Example configuration for arch-feedback-loop
+Copy to .arch-loop.yaml in your target repository root and customize.
+target_health_score: 85 max_iterations: 5 min_delta_per_cycle: 1.5 stagnation_window: 2 max_retries_per_cycle: 2 git_history_days: 180
+Optional: override auto-detected build and test commands
+build_commands:
+- "python3 -m compileall -q backend"
+- "cd frontend && npm run build"
+test_commands:
+- "pytest -q"
+- "cd frontend && npm test -- --run"
+ignore_dirs:
+"migrations"
+"generated"
+ignore_globs:
+"*.min.js"
+"/*.d.ts"
+Optional architectural boundary rules (forbid imports matching from -> forbid)
+layer_rules:
+name: "domain-must-not-import-ui" from: "/domain/" forbid: "/ui/"
+name: "core-must-not-import-routes" from: "/core/" forbid: "/routes/" '''
+tmp = Path(tempfile.mkdtemp(prefix="arch_verify2_")) skill_root = tmp / "arch-feedback-loop" for sub in ("scripts", "references", "templates"): (skill_root / sub).mkdir(parents=True)
+(skill_root / "SKILL.md").write_text(SKILL_MD, encoding="utf-8") (skill_root / "scripts" / "collect_metrics.py").write_text(COLLECT_PY, encoding="utf-8") (skill_root / "scripts" / "check_gates.py").write_text(GATES_PY, encoding="utf-8") (skill_root / "scripts" / "score_delta.py").write_text(SCORE_PY, encoding="utf-8") (skill_root / "references" / "arch-rubric.md").write_text(RUBRIC_MD, encoding="utf-8") (skill_root / "references" / "refactor-matrix.md").write_text(MATRIX_MD, encoding="utf-8") (skill_root / "references" / "anti-rationalization.md").write_text(ANTI_RAT_MD, encoding="utf-8") (skill_root / "templates" / "arch-config.example.yaml").write_text(CONFIG_YAML, encoding="utf-8")
+Synthetic repo test
+repo = tmp / "mock_icloudspace" (repo / "backend" / "domain").mkdir(parents=True) (repo / "backend" / "routes").mkdir(parents=True) (repo / "backend" / "tests").mkdir(parents=True) (repo / "frontend" / "src").mkdir(parents=True) (repo / "backend" / "init.py").write_text("") (repo / "backend" / "domain" / "init.py").write_text("") (repo / "backend" / "routes" / "init.py").write_text("") (repo / ".arch-loop.yaml").write_text("""target_health_score: 85 max_iterations: 5 min_delta_per_cycle: 1.5 stagnation_window: 2 build_commands:
+"python3 -m compileall -q backend" test_commands:
+"PYTHONPATH=. python3 -m unittest discover -s backend/tests -q" layer_rules:
+name: "domain-no-routes" from: "/domain/" forbid: "/routes/" """)
+(repo / "backend" / "domain" / "sync.py").write_text("""from backend.routes import api
+def process_sync(items, mode, retry, force, dry_run, quota, flag_a, flag_b): total = 0 for item in items: if item and mode == "full": if retry > 0 and not dry_run: if force or quota > 10: if flag_a and flag_b: total += 2 elif flag_a or flag_b: total += 1 else: total += 0 elif quota > 5: total += 1 elif dry_run: if force: total += 1 elif mode == "delta": if retry > 1 or force: total += 3 else: total += 1 else: if item is not None: total += 1 return total + api.get_offset() """)
+(repo / "backend" / "routes" / "api.py").write_text("""from backend.domain import sync
+def get_offset(): return 0
+def handle_request(items): return sync.process_sync(items, "full", 1, True, False, 20, True, False) """)
+(repo / "backend" / "tests" / "test_sync.py").write_text("""import unittest from backend.routes import api
+class TestSync(unittest.TestCase): def test_handle(self): self.assertEqual(api.handle_request([1, 2]), 2) self.assertEqual(api.handle_request([]), 0) """)
+(repo / "frontend" / "src" / "App.tsx").write_text("""import { formatBytes } from './utils'; export function App({ size }: { size: number }) { if (size > 100 && size < 500) { return formatBytes(size); } return formatBytes(0); } """) (repo / "frontend" / "src" / "utils.ts").write_text("""export function formatBytes(n: number) { return n > 0 ? ${n} B : '0 B'; } """)
+scripts_dir = skill_root / "scripts"
+Case A: Baseline
+r1 = subprocess.run([sys.executable, str(scripts_dir / "collect_metrics.py"), "--repo", str(repo), "--out", str(repo / "baseline.json")], capture_output=True, text=True) assert r1.returncode == 0, r1.stderr base = json.loads((repo / "baseline.json").read_text()) assert base["summary"]["cycle_count"] == 1, base["circular_dependencies"] assert base["summary"]["layer_violation_count"] == 1, base["layer_violations"] assert base["hotspot_top10"][0]["path"] == "backend/domain/sync.py", base["hotspot_top10"][0]
+rg1 = subprocess.run([sys.executable, str(scripts_dir / "check_gates.py"), "--repo", str(repo), "--current", str(repo / "baseline.json")], capture_output=True, text=True) assert rg1.returncode == 0, rg1.stdout + rg1.stderr print("PASS Case A (Baseline): cycles=1, layer_violations=1, top_hotspot=backend/domain/sync.py, gates=GREEN")
+Case B: Anti-Gaming Shallow Sprawl
+for k in range(4): (repo / "backend" / "domain" / f"wrap_{k}.py").write_text(f"def w{k}(x):\n return x\n") subprocess.run([sys.executable, str(scripts_dir / "collect_metrics.py"), "--repo", str(repo), "--out", str(repo / "gaming.json")], check=True) rs_game = subprocess.run([sys.executable, str(scripts_dir / "score_delta.py"), "--baseline", str(repo / "baseline.json"), "--current", str(repo / "gaming.json"), "--config", str(repo / ".arch-loop.yaml")], capture_output=True, text=True) assert rs_game.returncode == 2, rs_game.stdout game_out = json.loads(rs_game.stdout) assert any("Shallow-module sprawl" in r for r in game_out["ratchet_failures"]), game_out print("PASS Case B (Anti-Gaming Shallow Sprawl): rejected RC=2 ->", game_out["ratchet_failures"]) for k in range(4): (repo / "backend" / "domain" / f"wrap_{k}.py").unlink()
+Case C: Anti-Gaming Assertion Drop
+orig_test = (repo / "backend" / "tests" / "test_sync.py").read_text() (repo / "backend" / "tests" / "test_sync.py").write_text(orig_test.replace(" self.assertEqual(api.handle_request([]), 0)\n", "")) subprocess.run([sys.executable, str(scripts_dir / "collect_metrics.py"), "--repo", str(repo), "--out", str(repo / "drop.json")], check=True) rs_drop = subprocess.run([sys.executable, str(scripts_dir / "score_delta.py"), "--baseline", str(repo / "baseline.json"), "--current", str(repo / "drop.json"), "--config", str(repo / ".arch-loop.yaml")], capture_output=True, text=True) assert rs_drop.returncode == 2, rs_drop.stdout drop_out = json.loads(rs_drop.stdout) assert any("Test assertion drop" in r for r in drop_out["ratchet_failures"]), drop_out print("PASS Case C (Anti-Gaming Assertion Drop): rejected RC=2 ->", drop_out["ratchet_failures"]) (repo / "backend" / "tests" / "test_sync.py").write_text(orig_test)
+Case D: Legitimate Refactoring
+(repo / "backend" / "domain" / "sync.py").write_text("""def _score_item(item, mode, retry, force, dry_run, quota, flag_a, flag_b): if mode == "delta": return 3 if (retry > 1 or force) else 1 if mode != "full": return 1 if item is not None else 0 if not item: return 0 if dry_run: return 1 if force else 0 if retry <= 0: return 0 if not (force or quota > 10): return 1 if quota > 5 else 0 return int(bool(flag_a)) + int(bool(flag_b))
+def process_sync(items, mode, retry, force, dry_run, quota, flag_a, flag_b, offset=0): return sum(_score_item(it, mode, retry, force, dry_run, quota, flag_a, flag_b) for it in items) + offset """) (repo / "backend" / "routes" / "api.py").write_text("""from backend.domain import sync
+def get_offset(): return 0
+def handle_request(items): return sync.process_sync(items, "full", 1, True, False, 20, True, False, offset=get_offset()) """) (repo / "backend" / "tests" / "test_sync.py").write_text("""import unittest from backend.routes import api from backend.domain import sync
+class TestSync(unittest.TestCase): def test_handle(self): self.assertEqual(api.handle_request([1, 2]), 2) self.assertEqual(api.handle_request([]), 0)
+def test_modes(self):    self.assertEqual(sync.process_sync([1], "delta", 2, False, False, 0, False, False), 3)    self.assertEqual(sync.process_sync([1], "full", 1, True, True, 0, False, False), 1)
+""")
+subprocess.run([sys.executable, str(scripts_dir / "collect_metrics.py"), "--repo", str(repo), "--out", str(repo / "refactored.json")], check=True) rg2 = subprocess.run([sys.executable, str(scripts_dir / "check_gates.py"), "--repo", str(repo), "--baseline", str(repo / "baseline.json"), "--current", str(repo / "refactored.json")], capture_output=True, text=True) assert rg2.returncode == 0, rg2.stdout + rg2.stderr rs2 = subprocess.run([sys.executable, str(scripts_dir / "score_delta.py"), "--baseline", str(repo / "baseline.json"), "--current", str(repo / "refactored.json"), "--config", str(repo / ".arch-loop.yaml"), "--iteration", "1"], capture_output=True, text=True) assert rs2.returncode == 0, rs2.stdout ref_out = json.loads(rs2.stdout) print("PASS Case D (Legitimate Refactoring):", ref_out["baseline"]["health_score"], "->", ref_out["current"]["health_score"], "delta:", ref_out["score_delta"], "stop_reason:", ref_out["stop_reason"])
+Case E: Diminishing Returns (with target_health_score: 99 so TARGET_REACHED doesn't mask it)
+(repo / ".arch-loop-high.yaml").write_text("target_health_score: 99\nmax_iterations: 5\nmin_delta_per_cycle: 1.5\nstagnation_window: 2\n") (repo / "history.json").write_text(json.dumps([{"iteration": 1, "accepted": True, "score_delta": 0.4}])) rs_stop = subprocess.run([sys.executable, str(scripts_dir / "score_delta.py"), "--baseline", str(repo / "refactored.json"), "--current", str(repo / "refactored.json"), "--history", str(repo / "history.json"), "--config", str(repo / ".arch-loop-high.yaml"), "--iteration", "2"], capture_output=True, text=True) stop_out = json.loads(rs_stop.stdout) assert stop_out["should_stop"] is True and stop_out["stop_reason"] == "DIMINISHING_RETURNS", stop_out print("PASS Case E (Diminishing Returns):", stop_out["stop_reason"])
+Case F: glob_match at repo root
+sys.path.insert(0, str(scripts_dir)) import collect_metrics assert collect_metrics.glob_match("domain/sync.py", "/domain/") is True assert collect_metrics.glob_match("backend/domain/sync.py", "/domain/") is True print("PASS Case F (glob_match top-level & nested paths)")
+Build downloadable ZIP!
+zip_path = Path("arch-feedback-loop.zip") with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf: for f in sorted(skill_root.rglob("*")): if f.is_file(): arcname = f.relative_to(tmp).as_posix() zf.write(f, arcname)
+print("ALL 6 TESTS PASSED! ZIP READY:", zip_path.resolve(), "size:", zip_path.stat().st_size, "bytes")
+```text?code_stdout&code_event_index=4PASS Case A (Baseline): cycles=1, layer_violations=1, top_hotspot=backend/domain/sync.py, gates=GREENPASS Case B (Anti-Gaming Shallow Sprawl): rejected RC=2 -> ['Shallow-module sprawl suspected: files 7->11, shallow_ratio 0.29->0.55', 'Net health score regressed: 72.72 -> 66.58 (-6.14)', "Secondary subscore 'module_depth' regressed severely: 60.0 -> 23.63"]PASS Case C (Anti-Gaming Assertion Drop): rejected RC=2 -> ['Test assertion drop detected: 2 -> 1', 'Net health score regressed: 72.72 -> 72.17 (-0.55)', "Secondary subscore 'safety_net' regressed severely: 24.31 -> 18.8"]PASS Case D (Legitimate Refactoring): 72.72 -> 85.95 delta: 13.23 stop_reason: TARGET_REACHEDPASS Case E (Diminishing Returns): DIMINISHING_RETURNSPASS Case F (glob_match top-level & nested paths)ALL 6 TESTS PASSED! ZIP READY: /home/bard/arch-feedback-loop.zip size: 32304 bytes
+Your ZIP file is ready
+[file-tag: code-generated-file-785b4b15-35d4-42f4-baf0-ef9add5b4f35]
+arch-feedback-loop 技能已生成、保存并激活（同时打包好了可直接解压到本地运行的 arch-feedback-loop.zip，零第三方依赖，仅需 Python 3.9+ 标准库）。
+先说明一个环境边界：当前对话沙箱无法访问外网或直接操作你本机终端，因此无法替你直接 git clone [https://github.com/ishenyc/iCloudSpace](https://github.com/ishenyc/iCloudSpace) 并在本地执行真实重构循环（该仓库在公开搜索引擎中也尚未被索引）。为此，我先在隔离沙箱中构造了贴近全栈仓库结构的 6 组端到端测试用例 对技能脚本进行了第一轮实测与打磨，然后为你准备好了一键在本地接管 iCloudSpace 测试的命令流。
+1. 已生成的技能包结构
+arch-feedback-loop/├── SKILL.md                         # 编排状态机、铁律、门禁与停机条件├── scripts/│   ├── collect_metrics.py           # 多语言静态复杂度 + 依赖图 + Tarjan 环检测 + Git 热点采集│   ├── check_gates.py               # 自动探测/执行构建、单测、无新增环与分层规则硬门禁│   └── score_delta.py               # 热点加权 0-100 健康分、防刷分棘轮与收益递减熔断器├── references/│   ├── arch-rubric.md               # 独立子代理盲审细则（深模块 + 删除测试）│   ├── refactor-matrix.md           # 指标异味 -> 低风险重构手法决策表│   └── anti-rationalization.md      # 拦截刷复杂度、删断言、顺手改多模块的红线表└── templates/    └── arch-config.example.yaml     # 阈值、自定义命令与分层边界配置模板
+2. 沙箱实测中发现并修复的 3 个真实 Bug（第一轮打磨）
+在打包和保存前，我在模拟的 Python + TypeScript 双栈仓库（含循环依赖、分层违规、高复杂度热点）上跑通了 6 组对抗测试，期间暴露并修复了以下问题：
+Python from pkg import submod 边重复计数：初版会把 pkg 和 pkg.submod 同时加入依赖列表，导致 pkg/__init__.py 与 pkg/submod.py 被重复计为 2 条分层违规。已改为优先解析具体子模块，仅在非子模块符号导入时回退到 __init__.py。
+**/domain/** 顶层目录漏匹配：Python 标准库 fnmatch 遇到顶层路径 domain/sync.py 时不匹配 **/domain/**。已封装 glob_match() 同时兼容顶层和嵌套路径。
+无 pytest 环境与跨目录调用异常：check_gates.py 改为自动检测 pytest，缺失时平滑回退到 python3 -m unittest discover；并显式修正 sys.path，防止从仓库根目录调用技能脚本时找不到同级模块。
+最终 6 组自动化测试全部通过：
+Case A（基线采集与门禁）：准确检出 cycles=1、layer_violations=1，Top 1 热点锁定 backend/domain/sync.py，硬门禁绿灯。
+Case B（浅模块刷分对抗）：新增 4 个极短透传包装文件后，score_delta.py 以退出码 2 拦截，触发 Shallow-module sprawl suspected 与 module_depth 退化告警（健康分 72.72 -> 66.58）。
+Case C（偷删断言对抗）：删掉 1 条测试断言后，直接以退出码 2 拦截并报 Test assertion drop detected: 2 -> 1。
+Case D（真实重构迭代）：解环 + 消除分层违规 + 卫语句降复杂度 + 补全测试后，健康分从 72.72 -> 85.95（+13.23），自动触发 TARGET_REACHED。
+Case E（收益递减熔断）：连续两轮增量 < 1.5 时正确返回 should_stop: true 与 DIMINISHING_RETURNS。
+Case F（路径通配边界）：顶层与嵌套分层规则均精确命中。
+3. 在本地用 ishenyc/iCloudSpace 实测并继续打磨
+下载上方 arch-feedback-loop.zip 后，可按以下 3 步在你本机直接跑通首轮真实诊断：
+# 1. 解压技能到你的本地 Agent 技能目录（以 ~/.claude/skills 为例，也可放 ~/.gemini/skills）unzip -o arch-feedback-loop.zip -d ~/.claude/skills/# 2. 克隆目标项目并先做只读基线采集（不改任何业务代码）git clone https://github.com/ishenyc/iCloudSpace.gitcd iCloudSpacecp ~/.claude/skills/arch-feedback-loop/templates/arch-config.example.yaml .arch-loop.yaml# 3. 跑一次确定性采集 + 门禁探测 + 初始健康分mkdir -p .arch-statepython3 ~/.claude/skills/arch-feedback-loop/scripts/collect_metrics.py \  --repo . --config .arch-loop.yaml --out .arch-state/baseline.jsonpython3 ~/.claude/skills/arch-feedback-loop/scripts/check_gates.py \  --repo . --config .arch-loop.yaml --current .arch-state/baseline.jsonpython3 ~/.claude/skills/arch-feedback-loop/scripts/score_delta.py \  --baseline .arch-state/baseline.json --current .arch-state/baseline.json --config .arch-loop.yaml
+完成上述干跑后，你可以在本地 Coding Agent 中用类似下面这句话触发完整闭环，或直接把生成的 .arch-state/baseline.json 中的 summary、hotspot_top10、circular_dependencies 以及 check_gates.py 输出贴回这里：
+“使用 arch-feedback-loop 评估当前仓库架构健康度，并在隔离 worktree 中执行最多 3 轮测试护航重构，目标健康分 85。”
+把 iCloudSpace 真实跑出来的 JSON 诊断结果和目录树发给我后，我们可以针对它的实际语言栈、框架入口、依赖解析盲区和分层规则，立刻做第二轮精准迭代打磨并同步更新这个技能。
+http://googleusercontent.com/action_card_content/dc1e00d7-267e-4b64-90d3-c592256bbfcf
+

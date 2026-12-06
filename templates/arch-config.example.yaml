@@ -1,0 +1,43 @@
+# Example configuration for arch-loop-up
+# Copy to .arch-loop.yaml in your target repository root and customize.
+
+target_health_score: 85
+max_iterations: 5
+min_delta_per_cycle: 1.5
+stagnation_window: 2
+max_retries_per_cycle: 2
+git_history_days: 180
+
+# Optional: override auto-detected build and test commands.
+# If both lists are empty, check_gates.py auto-detects from
+# package.json / go.mod / Cargo.toml / pyproject.toml.
+# build_commands:
+#   - "python3 -m compileall -q backend"
+#   - "cd frontend && npm run build"
+# test_commands:
+#   - "pytest -q"
+#   - "cd frontend && npm test -- --run"
+
+ignore_dirs:
+  - "migrations"
+  - "generated"
+ignore_globs:
+  - "*.min.js"
+  - "/*.d.ts"
+
+# Optional: TypeScript import aliases not covered by tsconfig paths.
+# ts_aliases:
+#   "@/": "frontend/src"
+
+# Optional architectural boundary rules (forbid imports matching
+# from -> forbid). `except` lists source globs the rule does not apply
+# to (e.g. the composition root legitimately wires the HTTP layer).
+# layer_rules:
+#   - name: "domain-must-not-import-ui"
+#     from: "/domain/"
+#     forbid: "/ui/"
+#   - name: "core-must-not-import-routes"
+#     from: "/core/"
+#     forbid: "/routes/"
+#     except:
+#       - "/core/bootstrap/"
