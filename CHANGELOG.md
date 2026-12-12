@@ -17,7 +17,12 @@ export; its code could not be copied verbatim). "Synthetic" = the
   Regression tests re-run after the rename: 12/12 passing.
 - Cycle 4 (detail-banners split of `AccountDetailPage`) was paused
   mid-flight for this rename; its uncommitted work in the iCloudSpace
-  test copy is preserved and resumes under the new name.
+  test copy was preserved and later closed out — see TEST-REPORT §9.
+  Mutation probe verified 2026-12-07 (evidence:
+  `~/workspace/analysis/arch-feedback-loop-test/.arch-state/mutation-probe-cycle4.json`);
+  blind review REJECT → remediation → APPROVE and copy-only commit
+  `14ab93d` during icloudspace-eval-loop Cycle 5 (2026-12-12 JST),
+  not pushed. No longer awaiting go-ahead.
 
 ## v1.0 — rebuilt from the doc + validated on iCloudSpace (2026-12-06)
 

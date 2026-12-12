@@ -508,3 +508,33 @@ to the gates; and the JS/TS complexity analyzer measured any component
 with destructured props as CCN 1–3 because it took the parameter list's
 `{` for the function body. Both have regression cases K–L in
 `tests/test_skill.py` (now 12/12 passing).
+
+## 9. Cycle 4 closure — DetailBanners split (paused 2026-12-06, closed 2026-12-12)
+
+Cycle 4 split the banner area of `AccountDetailPage` into a
+`DetailBanners` component in the iCloudSpace test copy
+(`accounts.tsx` +6/−3, 5 new banner characterization tests,
+vitest 18/18, health 39.16 → 39.37, max CCN 307 → 291). It was
+paused mid-flight for the arch-feedback-loop → arch-loop-up rename
+(CHANGELOG v1.3) before blind review, commit, and docs.
+
+Closure, in order:
+
+- **Mutation probe verified 2026-12-07** (evidence:
+  `~/workspace/analysis/arch-feedback-loop-test/.arch-state/mutation-probe-cycle4.json`):
+  inverting the retained-recovery banner condition in
+  `detail-banners.tsx` (`recoveries.length > 0` → `=== 0`) turned
+  exactly the two retained-recovery banner tests red (2 failed /
+  15 passed); file restored with a clean diff and the full frontend
+  suite re-ran 18/18. The 5 banner tests genuinely guard the
+  extracted behaviour.
+- **Blind review and commit 2026-12-12 JST**, closed out at the start
+  of icloudspace-eval-loop Cycle 5 rather than as a standalone
+  arch-loop-up cycle: round 1 REJECT (13-field shallow interface,
+  type upward import, missing branch tests), remediation, round 2
+  APPROVE. Committed separately in the copy as `14ab93d`, not
+  pushed; the original repo was never touched.
+
+Cycle 4 is closed; nothing from it remains awaiting go-ahead.
+Subsequent iCloudSpace improvement continued under
+icloudspace-eval-loop, which extends this skill.
